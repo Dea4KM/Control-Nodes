@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Control Nodes</title>
+<meta name="claude:search" content="Control Nodes is a prototype node map of a Windows PC using sample data. Zoom into circles to open drivers, games, folders and files, preview an uninstall, and change the colors.">
+<style>
+:root{--bg:#030d2e;--panel:#0a1a48;--line:#3f7fd8;--text:#e6f4fb;--accent:#4fc3f7;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column}canvas{background:radial-gradient(ellipse at 50% 40%,#1b4aa055,transparent 70%)}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 14px}
+h1{font-size:18px;font-weight:600;margin:0 auto 0 0}
+button,select{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:5px 10px;cursor:pointer}
+button:focus-visible,canvas:focus-visible{outline:2px solid var(--accent)}
+input[type=color]{width:28px;height:28px;border:0;background:none;padding:0;vertical-align:middle}
+nav{padding:0 14px;display:flex;flex-wrap:wrap;gap:6px}
+main{flex:1;display:flex;min-height:0;flex-wrap:wrap}
+canvas{touch-action:none;cursor:grab;flex:3 1 380px;min-height:380px;width:0;height:100%}
+aside{flex:1 1 240px;background:var(--panel);padding:14px;overflow:auto}
+aside{max-height:100%;overflow-wrap:anywhere}aside h2{margin:0 0 8px;font-size:17px}
+small{opacity:.75}
+</style></head><body>
+<header>
+<h1>Control Nodes</h1>
+<small>Parts other than Installed programs are sample data until you load a scan.</small>
+<select id="theme" aria-label="Color theme"><option value="0">Ocean</option><option value="1">Emerald</option><option value="2">Violet</option><option value="3">Light</option></select>
+<span id="pick"></span>
+<label>Load scan <input type="file" id="load" accept=".json"></label>
+<button id="home">Reset view</button>
+<button id="addD">Add D: drive</button>
+</header>
+<main><canvas id="map" tabindex="0" aria-label="Node map. Scroll or use plus and minus to zoom, drag or arrow keys to move."></canvas><aside id="info" aria-live="polite"></aside></main>
+<script src="programs.js"></script>
+<script>
+const N={};
+function n(id,name,about,kids=[],x={}){N[id]={id,name,about,kids,needs:[],...x}}
+n('pc','My PC','The center of your system. Scroll toward a node to open it.',['gpu','c','run']);
+n('gpu','NVIDIA GPU','Your graphics card.',['drv']);
+n('drv','NVIDIA driver','Lets games use the graphics card.',['g1','g2']);
+n('run','Runtimes','Shared components that programs depend on.',['dx','vc']);
+n('dx','DirectX 9 runtime','Extra DirectX files that many games from that era use.');
+n('vc','Visual C++ 2008','A runtime that many 2009-era programs use.');
+n('g1','Old game (2009)','Sample game that needs the driver and two 2009-era runtimes.',['gbin','gdata','gsave'],{needs:['drv','dx','vc'],app:1});
+n('g2','New game','Sample modern game that needs the driver.',['nbin'],{needs:['drv'],app:1});
+n('gbin','Binaries','The program files that run the game.',['exe','dll']);
+n('gdata','Data','Maps, sounds and textures.',['pak']);
+n('gsave','Saved games','Your progress. Kept unless you choose to remove it.',[],{keep:1});
+n('nbin','Game folder','Program files for the new game.');
+n('exe','game.exe','Starts the game. Sample publisher: Example Studio.');
+n('dll','physics.dll','A library used by game.exe.');
+n('pak','levels.pak','The level data.');
+n('c','C: drive','Your Windows drive.',['appdata']);
+n('appdata','AppData','Per-user storage for programs.',['loc','low','roam']);
+n('loc','Local','Data tied to this PC: caches, temp files and some whole apps.');
+n('low','LocalLow','For programs with restricted permissions. Many Unity games save here.');
+n('roam','Roaming','Settings that can follow your account on managed networks.');
+n('d','D: drive','Personal files. Added only because you chose to. This prototype does not look inside.');
+const themes=[['#030d2e','#0a1a48','#3f7fd8','#e8f2ff','#a8e4ff'],['#0b2b22','#12402f','#238066','#e8fbf3','#5ee6a8'],['#1e1538','#2d2154','#6a52b3','#f2edff','#c2a6ff'],['#f4f8fa','#ffffff','#5b8ca6','#0c2430','#0067a3']];
+const keys=['bg','panel','line','text','accent'],root=document.documentElement.style;
+function theme(t){keys.forEach((k,i)=>root.setProperty('--'+k,t[i]));pick.innerHTML='';keys.forEach((k,i)=>{const c=document.createElement('input');c.type='color';c.value=t[i];c.title=c.ariaLabel=k+' color';c.oninput=()=>root.setProperty('--'+k,c.value);pick.append(c)})}
+document.getElementById('theme').onchange=e=>theme(themes[e.target.value]);
+const ctx=map.getContext('2d'),cam={x:0,y:0,z:1},calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let tz=1,anchor=null,target=null,hover='pc',shown=[],last=0,W=0,H=0;
+let V=new Map(),E=[],heat=1,wait=0,mouse=null;
+function info_(id){const s=N[id];if(info.dataset.id===id)return;info.dataset.id=id;
+ info.innerHTML=`<h2>${s.name}</h2><p>${s.about}</p>`+(s.needs.length?`<p>Needs: ${s.needs.map(i=>N[i].name).join(', ')}</p>`:'')+
+ (s.app?`<p><b>Uninstall preview</b><br>Removes its program files, registry entries and shortcut. Keeps the NVIDIA driver${id==='g1'?', saved games and shared runtimes':''}. Windows may still keep its own logs.</p>`:'')+
+ (s.list?'<ul>'+s.list.map(t=>`<li>${esc(t)}</li>`).join('')+'</ul>':'')+
+ '<p><small>Drag to rotate, Shift+drag to move, scroll to zoom. Click a node for details.</small></p>'}
+function add(id,x,y,depth){if(V.has(id))return V.get(id);
+ const o={id,x,y,vx:0,vy:0,depth,z:depth?(Math.random()-.5)*220:0,open:false,r:id==='pc'?26:Math.max(8,20-depth*3)+(N[id].kids.length?3:0)};V.set(id,o);return o}
+function open_(o){const kids=N[o.id].kids;if(o.open||!kids.length)return;o.open=true;heat=1;
+ const out=Math.atan2(o.y,o.x);
+ kids.forEach((c,i)=>{const a=o.depth?out+(i/kids.length-.5)*4:i/kids.length*6.283;
+  const q=add(c,o.x+Math.cos(a)*(o.depth?60:140),o.y+Math.sin(a)*(o.depth?60:140),o.depth+1);E.push([o,q,o.depth?70:150])})}
+function step(){
+ if(heat<.02)return;heat*=.985;const G=110,grid=new Map();
+ V.forEach(o=>{const k=Math.floor(o.x/G)+','+Math.floor(o.y/G);(grid.get(k)||grid.set(k,[]).get(k)).push(o)});
+ V.forEach(o=>{const gx=Math.floor(o.x/G),gy=Math.floor(o.y/G);
+  for(let i=-1;i<2;i++)for(let j=-1;j<2;j++)for(const q of grid.get((gx+i)+','+(gy+j))||[]){if(q===o)continue;
+   const dx=o.x-q.x||Math.random()-.5,dy=o.y-q.y||Math.random()-.5,d=Math.hypot(dx,dy);
+   if(d<G){const f=(G-d)/d*.04*heat;o.vx+=dx*f;o.vy+=dy*f}}});
+ E.forEach(([p,q,len])=>{const dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy)||1,f=(d-len)/d*.03*heat;q.vx-=dx*f;q.vy-=dy*f;p.vx+=dx*f*.3;p.vy+=dy*f*.3});
+ V.forEach(o=>{if(o.id!=='pc'){o.x+=o.vx;o.y+=o.vy}o.vx*=.8;o.vy*=.8})}
+function fit(){let m=100;V.forEach(o=>m=Math.max(m,Math.abs(o.x),Math.abs(o.y)));tz=Math.max(.15,Math.min(1.2,Math.min(W||800,H||600)/2/(m+40)));anchor=null;target={x:0,y:0}}
+function build(){V=new Map();E=[];const root=add('pc',0,0,0);open_(root);N.pc.kids.forEach(c=>open_(V.get(c)));
+ for(let i=0;i<250;i++)step();heat=.3;fit()}
+let yaw=.35,pit=-.2;
+function proj(x,y,z){const a=Math.cos(yaw),b=Math.sin(yaw),c=Math.cos(pit),d=Math.sin(pit),x1=x*a+z*b,z1=z*a-x*b,y1=y*c-z1*d,s=900/Math.max(350,900+y*d+z1*c);return[x1*s,y1*s,s]}
+const sx=o=>o.X,sy=o=>o.Y;
+const stars=Array.from({length:130},()=>[0,0,0].map(()=>(Math.random()-.5)*1300));
+const web=[];stars.forEach((p,i)=>stars.forEach((q,j)=>{if(j>i&&Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])<230)web.push([i,j])}));
+function sky(c){const P=stars.map(p=>proj(...p));ctx.strokeStyle=ctx.fillStyle=c;ctx.lineWidth=.7;ctx.globalAlpha=.22;ctx.beginPath();
+ web.forEach(([i,j])=>{ctx.moveTo(P[i][0]+W/2,P[i][1]+H/2);ctx.lineTo(P[j][0]+W/2,P[j][1]+H/2)});ctx.stroke();ctx.globalAlpha=.7;
+ P.forEach(p=>ctx.fillRect(p[0]+W/2,p[1]+H/2,2*p[2],2*p[2]))}
+function frame(t){
+ const dt=Math.min(.05,(t-last)/1000);last=t;const e=calm?1:1-Math.exp(-dt*9);
+ cam.z*=Math.pow(tz/cam.z,e);
+ if(anchor){cam.x=anchor.wx-(anchor.px-W/2)/cam.z;cam.y=anchor.wy-(anchor.py-H/2)/cam.z}
+ if(target){cam.x+=(target.x-cam.x)*e;cam.y+=(target.y-cam.y)*e}
+ step();
+ // zooming in opens the closest unopened folder under the pointer; it stays open
+ if(t>wait&&tz>.8){const m=mouse||[W/2,H/2];let best,bd=160;
+  V.forEach(o=>{const d=Math.hypot(sx(o)-m[0],sy(o)-m[1]);if(!o.open&&N[o.id].kids.length&&d<bd&&cam.z>=.55+o.depth*.35){best=o;bd=d}});
+  if(best){open_(best);wait=t+250}}
+ const r=map.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;
+ if(map.width!==Math.round(W*d)||map.height!==Math.round(H*d)){map.width=Math.round(W*d);map.height=Math.round(H*d)}
+ ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,W,H);
+ const css=getComputedStyle(document.documentElement),col=n=>css.getPropertyValue('--'+n);
+ if(!calm&&!ptr.size)yaw+=dt*.03;
+ sky(col('line'));V.forEach(o=>{const p=proj((o.x-cam.x)*cam.z,(o.y-cam.y)*cam.z,o.z*cam.z);o.X=p[0]+W/2;o.Y=p[1]+H/2;o.S=p[2]});
+ const link=(a,b,c,al,dash)=>{ctx.globalAlpha=al;ctx.strokeStyle=col(c);ctx.setLineDash(dash?[6,5]:[]);ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(sx(a),sy(a));ctx.lineTo(sx(b),sy(b));ctx.stroke()};
+ // faint web between neighbouring siblings: decoration, not a dependency
+ V.forEach(o=>{if(!o.open)return;const k=N[o.id].kids.map(c=>V.get(c)).sort((a,b)=>Math.atan2(a.y-o.y,a.x-o.x)-Math.atan2(b.y-o.y,b.x-o.x));
+  if(k.length>2)k.forEach((a,i)=>link(a,k[(i+1)%k.length],'line',.35))});
+ E.forEach(([a,b])=>link(a,b,'line',1));
+ V.forEach(o=>N[o.id].needs.forEach(c=>V.has(c)&&link(o,V.get(c),'accent',1,1)));
+ ctx.setLineDash([]);ctx.globalAlpha=1;ctx.textAlign='center';ctx.font='13px "Segoe UI",system-ui,sans-serif';
+ shown=[...V.values()];const used=[];
+ shown.forEach(o=>{const x=sx(o),y=sy(o);o.rad=o.r*cam.z*o.S*.6;o.alpha=1;
+  ctx.shadowColor=col('accent');ctx.shadowBlur=16;ctx.fillStyle=col(o.id===hover?'accent':'text');ctx.strokeStyle=col(o.id===hover?'accent':'line');ctx.lineWidth=Math.max(1.5,Math.min(5,o.rad/6));
+  ctx.beginPath();ctx.arc(x,y,o.rad*.5,0,6.283);ctx.fill();ctx.shadowBlur=0;ctx.beginPath();ctx.arc(x,y,o.rad,0,6.283);ctx.stroke()});
+ [...shown].sort((a,b)=>(b.id===hover)-(a.id===hover)||a.depth-b.depth).forEach(o=>{
+  const x=sx(o),y=sy(o)+o.rad+15;if(x<-80||x>W+80||y<0||y>H+20)return;
+  const name=N[o.id].name.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'),w=ctx.measureText(name).width;
+  if(used.some(u=>Math.abs(u[0]-x)<(u[2]+w)/2+4&&Math.abs(u[1]-y)<14))return;used.push([x,y,w]);
+  ctx.fillStyle=col('text');ctx.fillText(name,x,y)});
+ requestAnimationFrame(frame)}
+const local=e=>{const r=map.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+function zoom(f,px,py){target=null;anchor={px,py,wx:cam.x+(px-W/2)/cam.z,wy:cam.y+(py-H/2)/cam.z};tz=Math.max(.15,Math.min(8,tz*f))}
+map.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*(e.deltaMode?.05:.0016)),...local(e))},{passive:false});
+const ptr=new Map();
+function stop(){anchor=target=null;tz=cam.z}
+map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);const p=local(e);ptr.set(e.pointerId,p);stop();const hit=shown.find(o=>Math.hypot(p[0]-o.X,p[1]-o.Y)<Math.max(o.rad,10));if(hit){hover=hit.id;info_(hover)}};
+map.onpointerup=map.onpointercancel=e=>ptr.delete(e.pointerId);
+map.onpointermove=e=>{const p=local(e);mouse=p;const old=ptr.get(e.pointerId);
+ if(old){const other=[...ptr].find(q=>q[0]!==e.pointerId);
+  if(other){const o=other[1],was=Math.hypot(old[0]-o[0],old[1]-o[1]),now=Math.hypot(p[0]-o[0],p[1]-o[1]);if(was)zoom(now/was,(p[0]+o[0])/2,(p[1]+o[1])/2)}
+  else{stop();if(e.shiftKey){cam.x-=(p[0]-old[0])/cam.z;cam.y-=(p[1]-old[1])/cam.z}
+   else{yaw+=(p[0]-old[0])*.006;pit=Math.max(-1.2,Math.min(1.2,pit+(p[1]-old[1])*.006))}}
+  ptr.set(e.pointerId,p)}
+ const hit=shown.find(o=>o.alpha>.5&&Math.hypot(p[0]-sx(o),p[1]-sy(o))<Math.max(o.rad,10));
+ if(hit)hover=hit.id};
+map.onkeydown=e=>{const m={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+ if(m){stop();cam.x+=m[0]*60/cam.z;cam.y+=m[1]*60/cam.z}else if('+='.includes(e.key))zoom(1.3,W/2,H/2);else if(e.key==='-')zoom(1/1.3,W/2,H/2);else return;e.preventDefault()};
+home.onclick=fit;
+addD.onclick=()=>{const k=N.pc.kids,i=k.indexOf('d');i<0?k.push('d'):k.splice(i,1);addD.textContent=i<0?'Remove D: drive':'Add D: drive';build()};
+const esc=t=>String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const fmt=b=>b>=1e9?(b/1073741824).toFixed(1)+' GB':b>=1e6?(b/1048576).toFixed(1)+' MB':Math.ceil(b/1024)+' KB';
+load.onchange=async()=>{try{
+ const tree=JSON.parse(await load.files[0].text());let i=0;
+ const add=(t,id,name)=>{n(id,esc(name),(t.more?'Smaller items grouped together. ':t.d?'Folder. ':'File. ')+fmt(t.s));
+  N[id].kids=[].concat(t.k||[]).map(c=>{const cid='s'+i++;add(c,cid,c.n);return cid})};
+ add(tree,'c','C: drive');N.pc.kids=['c'];N.pc.about='Your scanned PC. Scroll into C: to explore.';
+ addD.hidden=true;delete info.dataset.id;info_('pc');build();
+}catch(e){info.innerHTML='<p>That file could not be loaded. Choose the map_….json file made by the scanner.</p>';delete info.dataset.id}};
+const P=window.PROGRAMS||[];
+if(P.length){n('apps','Installed programs',P.length+' programs recorded.',P.map((p,i)=>'p'+i));N.pc.kids.push('apps');
+ P.forEach((p,i)=>{const g=[['files','Its files'],['needs','Uses'],['created','Created during install'],['drivers','New drivers'],['also','Installed at the same time']].filter(([k])=>[].concat(p[k]||[]).length);
+  n('p'+i,esc(p.name),esc(`${p.publisher||'Unknown publisher'}. Found ${p.when}. Folder: ${p.folder||'not reported'}`),g.map(([k])=>`p${i}${k}`));
+  g.forEach(([k,title])=>{const l=[].concat(p[k]);n(`p${i}${k}`,title,l.length+' listed.',[],{list:l})})})}
+theme(themes[0]);info_('pc');build();requestAnimationFrame(frame);
+</script></body></html>
