@@ -15,7 +15,7 @@
                 Background="#0E1519"
                 BorderBrush="#202D31"
                 BorderThickness="0,0,1,0">
-            <Grid Padding="20,24,18,18">
+            <Grid Margin="20,24,18,18">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="28" />
@@ -178,7 +178,7 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0" Padding="34,0,34,0">
+            <Grid Grid.Row="0" Margin="34,0,34,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -212,7 +212,7 @@
             <ScrollViewer Grid.Row="1"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Padding="34,18,34,34" Spacing="22">
+                <StackPanel Margin="34,18,34,34" Spacing="22">
 
                     <!-- Page heading -->
                     <Grid>
