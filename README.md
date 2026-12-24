@@ -25,7 +25,7 @@ The purpose of this first demo is to establish a visual direction before impleme
 
 ## Run locally
 
-Open `ControlNodes.sln` in Visual Studio with the .NET desktop and Windows application development workloads installed.
+Open `ControlNodes.sln` in Visual Studio 2026 with the **WinUI application development** workload installed, then select the x64 configuration.
 
 Or build from a Windows developer terminal with the .NET 10 SDK:
 
