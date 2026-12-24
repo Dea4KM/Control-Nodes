@@ -1,0 +1,29 @@
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Build output
+[Bb]in/
+[Oo]bj/
+out/
+artifacts/
+
+# MSIX / app packaging
+AppPackages/
+BundleArtifacts/
+Package.StoreAssociation.xml
+_pkginfo.txt
+
+# NuGet
+*.nupkg
+.nuget/
+
+# Logs
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db
