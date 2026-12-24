@@ -25,10 +25,11 @@ small{opacity:.75}
 <select id="theme" aria-label="Color theme"><option value="0">Ocean</option><option value="1">Emerald</option><option value="2">Violet</option><option value="3">Light</option></select>
 <span id="pick"></span>
 <label>Load scan <input type="file" id="load" accept=".json"></label>
+<small>Drag: pan · Right-drag / Shift+drag: rotate · Scroll: zoom</small>
 <button id="home">Reset view</button>
 <button id="addD">Add D: drive</button>
 </header>
-<main><canvas id="map" tabindex="0" aria-label="Node map. Scroll or use plus and minus to zoom, drag or arrow keys to move."></canvas><aside id="info" aria-live="polite"></aside></main>
+<main><canvas id="map" tabindex="0" aria-label="Node map. Drag to pan, right-drag or Shift-drag to rotate, scroll or use plus and minus to zoom, arrow keys to move."></canvas><aside id="info" aria-live="polite"></aside></main>
 <script src="programs.js"></script>
 <script>
 const N={};
@@ -58,7 +59,7 @@ const themes=[['#030d2e','#0a1a48','#3f7fd8','#e8f2ff','#a8e4ff'],['#0b2b22','#1
 const keys=['bg','panel','line','text','accent'],root=document.documentElement.style;
 function theme(t){keys.forEach((k,i)=>root.setProperty('--'+k,t[i]));pick.innerHTML='';keys.forEach((k,i)=>{const c=document.createElement('input');c.type='color';c.value=t[i];c.title=c.ariaLabel=k+' color';c.oninput=()=>root.setProperty('--'+k,c.value);pick.append(c)})}
 document.getElementById('theme').onchange=e=>theme(themes[e.target.value]);
-const ctx=map.getContext('2d'),cam={x:0,y:0,z:1},calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ctx=map.getContext('2d'),cam={x:0,y:0,z:1,depth:0},calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let tz=1,anchor=null,target=null,hover='pc',shown=[],last=0,W=0,H=0;
 let V=new Map(),E=[],heat=1,wait=0,mouse=null;
 function info_(id){const s=N[id];if(info.dataset.id===id)return;info.dataset.id=id;
@@ -81,7 +82,16 @@ function step(){
    if(d<G){const f=(G-d)/d*.04*heat;o.vx+=dx*f;o.vy+=dy*f}}});
  E.forEach(([p,q,len])=>{const dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy)||1,f=(d-len)/d*.03*heat;q.vx-=dx*f;q.vy-=dy*f;p.vx+=dx*f*.3;p.vy+=dy*f*.3});
  V.forEach(o=>{if(o.id!=='pc'){o.x+=o.vx;o.y+=o.vy}o.vx*=.8;o.vy*=.8})}
-function fit(){let m=100;V.forEach(o=>m=Math.max(m,Math.abs(o.x),Math.abs(o.y)));tz=Math.max(.15,Math.min(1.2,Math.min(W||800,H||600)/2/(m+40)));anchor=null;target={x:0,y:0}}
+function cameraPlaneToWorld(x,y){
+ const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pit),sp=Math.sin(pit);
+ return {x:x*cy+y*sp*sy,y:y*cp,z:x*sy-y*sp*cy};
+}
+function fit(){
+ let radius=100;
+ V.forEach(o=>{radius=Math.max(radius,Math.hypot(o.x,o.y,o.z))});
+ tz=Math.max(.15,Math.min(1.2,Math.min(W||800,H||600)*.43/(radius+24)));
+ yaw=0;pit=0;cam.x=0;cam.y=0;cam.depth=0;anchor=null;target=null;
+}
 function build(){V=new Map();E=[];const root=add('pc',0,0,0);open_(root);N.pc.kids.forEach(c=>open_(V.get(c)));
  for(let i=0;i<250;i++)step();heat=.3;fit()}
 let yaw=.35,pit=-.2;
@@ -95,8 +105,11 @@ function sky(c){const P=stars.map(p=>proj(...p));ctx.strokeStyle=ctx.fillStyle=c
 function frame(t){
  const dt=Math.min(.05,(t-last)/1000);last=t;const e=calm?1:1-Math.exp(-dt*9);
  cam.z*=Math.pow(tz/cam.z,e);
- if(anchor){cam.x=anchor.wx-(anchor.px-W/2)/cam.z;cam.y=anchor.wy-(anchor.py-H/2)/cam.z}
- if(target){cam.x+=(target.x-cam.x)*e;cam.y+=(target.y-cam.y)*e}
+ if(anchor){
+  const v=cameraPlaneToWorld((anchor.px-W/2)/cam.z,(anchor.py-H/2)/cam.z);
+  cam.x=anchor.wx-v.x;cam.y=anchor.wy-v.y;cam.depth=anchor.wz-v.z;
+ }
+ if(target){cam.x+=(target.x-cam.x)*e;cam.y+=(target.y-cam.y)*e;cam.depth+=(target.z-cam.depth)*e}
  step();
  // zooming in opens the closest unopened folder under the pointer; it stays open
  if(t>wait&&tz>.8){const m=mouse||[W/2,H/2];let best,bd=160;
@@ -106,8 +119,7 @@ function frame(t){
  if(map.width!==Math.round(W*d)||map.height!==Math.round(H*d)){map.width=Math.round(W*d);map.height=Math.round(H*d)}
  ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,W,H);
  const css=getComputedStyle(document.documentElement),col=n=>css.getPropertyValue('--'+n);
- if(!calm&&!ptr.size)yaw+=dt*.03;
- sky(col('line'));V.forEach(o=>{const p=proj((o.x-cam.x)*cam.z,(o.y-cam.y)*cam.z,o.z*cam.z);o.X=p[0]+W/2;o.Y=p[1]+H/2;o.S=p[2]});
+ sky(col('line'));V.forEach(o=>{const p=proj((o.x-cam.x)*cam.z,(o.y-cam.y)*cam.z,(o.z-cam.depth)*cam.z);o.X=p[0]+W/2;o.Y=p[1]+H/2;o.S=p[2]});
  const link=(a,b,c,al,dash)=>{ctx.globalAlpha=al;ctx.strokeStyle=col(c);ctx.setLineDash(dash?[6,5]:[]);ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(sx(a),sy(a));ctx.lineTo(sx(b),sy(b));ctx.stroke()};
  // faint web between neighbouring siblings: decoration, not a dependency
  V.forEach(o=>{if(!o.open)return;const k=N[o.id].kids.map(c=>V.get(c)).sort((a,b)=>Math.atan2(a.y-o.y,a.x-o.x)-Math.atan2(b.y-o.y,b.x-o.x));
@@ -126,20 +138,60 @@ function frame(t){
   ctx.fillStyle=col('text');ctx.fillText(name,x,y)});
  requestAnimationFrame(frame)}
 const local=e=>{const r=map.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
-function zoom(f,px,py){target=null;anchor={px,py,wx:cam.x+(px-W/2)/cam.z,wy:cam.y+(py-H/2)/cam.z};tz=Math.max(.15,Math.min(8,tz*f))}
+function zoom(f,px,py){
+ target=null;
+ const v=cameraPlaneToWorld((px-W/2)/cam.z,(py-H/2)/cam.z);
+ anchor={px,py,wx:cam.x+v.x,wy:cam.y+v.y,wz:cam.depth+v.z};
+ tz=Math.max(.15,Math.min(8,tz*f));
+}
+function pan(dx,dy){
+ const v=cameraPlaneToWorld(dx/cam.z,dy/cam.z);
+ cam.x-=v.x;cam.y-=v.y;cam.depth-=v.z;
+}
 map.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*(e.deltaMode?.05:.0016)),...local(e))},{passive:false});
-const ptr=new Map();
+const ptr=new Map(),pointerModes=new Map();
 function stop(){anchor=target=null;tz=cam.z}
-map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);const p=local(e);ptr.set(e.pointerId,p);stop();const hit=shown.find(o=>Math.hypot(p[0]-o.X,p[1]-o.Y)<Math.max(o.rad,10));if(hit){hover=hit.id;info_(hover)}};
-map.onpointerup=map.onpointercancel=e=>ptr.delete(e.pointerId);
-map.onpointermove=e=>{const p=local(e);mouse=p;const old=ptr.get(e.pointerId);
- if(old){const other=[...ptr].find(q=>q[0]!==e.pointerId);
-  if(other){const o=other[1],was=Math.hypot(old[0]-o[0],old[1]-o[1]),now=Math.hypot(p[0]-o[0],p[1]-o[1]);if(was)zoom(now/was,(p[0]+o[0])/2,(p[1]+o[1])/2)}
-  else{stop();if(e.shiftKey){cam.x-=(p[0]-old[0])/cam.z;cam.y-=(p[1]-old[1])/cam.z}
-   else{yaw+=(p[0]-old[0])*.006;pit=Math.max(-1.2,Math.min(1.2,pit+(p[1]-old[1])*.006))}}
-  ptr.set(e.pointerId,p)}
+map.addEventListener('contextmenu',e=>e.preventDefault());
+map.onpointerdown=e=>{
+ map.setPointerCapture(e.pointerId);
+ const p=local(e);
+ ptr.set(e.pointerId,p);
+ pointerModes.set(e.pointerId,(e.button===2||(e.button===0&&e.shiftKey))?'rotate':'pan');
+ stop();
+ if(e.button===0||e.pointerType!=='mouse'){
+  const hit=shown.find(o=>Math.hypot(p[0]-o.X,p[1]-o.Y)<Math.max(o.rad,10));
+  if(hit){hover=hit.id;info_(hover)}
+ }
+ map.style.cursor='grabbing';
+};
+function releasePointer(e){
+ ptr.delete(e.pointerId);pointerModes.delete(e.pointerId);
+ if(!ptr.size)map.style.cursor='grab';
+}
+map.onpointerup=map.onpointercancel=map.onlostpointercapture=releasePointer;
+map.onpointermove=e=>{
+ const p=local(e),old=ptr.get(e.pointerId);
+ mouse=p;
+ if(old){
+  if(ptr.size>1){
+   const other=[...ptr.entries()].find(q=>q[0]!==e.pointerId);
+   if(other){
+    const was=Math.hypot(old[0]-other[1][0],old[1]-other[1][1]);
+    const now=Math.hypot(p[0]-other[1][0],p[1]-other[1][1]);
+    if(was>0&&now>0)zoom(now/was,(p[0]+other[1][0])/2,(p[1]+other[1][1])/2);
+   }
+  }else if(pointerModes.get(e.pointerId)==='rotate'){
+   yaw=(yaw+(p[0]-old[0])*.004)%(Math.PI*2);
+   pit=Math.max(-1.25,Math.min(1.25,pit+(p[1]-old[1])*.004));
+   anchor=target=null;tz=cam.z;
+  }else{
+   pan(p[0]-old[0],p[1]-old[1]);
+  }
+  ptr.set(e.pointerId,p);
+ }
  const hit=shown.find(o=>o.alpha>.5&&Math.hypot(p[0]-sx(o),p[1]-sy(o))<Math.max(o.rad,10));
- if(hit)hover=hit.id};
+ if(hit)hover=hit.id;
+};
 map.onkeydown=e=>{const m={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
  if(m){stop();cam.x+=m[0]*60/cam.z;cam.y+=m[1]*60/cam.z}else if('+='.includes(e.key))zoom(1.3,W/2,H/2);else if(e.key==='-')zoom(1/1.3,W/2,H/2);else return;e.preventDefault()};
 home.onclick=fit;
