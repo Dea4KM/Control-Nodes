@@ -64,7 +64,8 @@ public sealed partial class MainWindow : Window
         try
         {
             // Discovery is always live. Only the node layout is loaded from disk.
-            var discoveredApplications = await Task.Run(SystemScanner.ScanInstalledApplications);
+            var scanResult = await Task.Run(SystemScanner.ScanInstalledApplications);
+            var discoveredApplications = scanResult.Applications;
             var hadNoLayout = _layoutHistory.Count == 0;
             var newNodeCount = ReconcileApplicationLayout(discoveredApplications, hadNoLayout);
 
@@ -85,12 +86,15 @@ public sealed partial class MainWindow : Window
                 saveWarning = $" Layout could not be saved: {saveException.Message}";
             }
 
-            var scanMessage = _applications.Count == 0
-                ? "Scan complete. No runnable Control Panel applications were found."
-                : $"Scan complete. Found {_applications.Count} runnable app(s). " +
-                  (newNodeCount == 0
-                      ? "Saved node positions were kept."
-                      : $"Added {newNodeCount} new node(s); existing nodes stayed in place.");
+            var scanMessage =
+                $"Control Panel entries: {scanResult.VisibleControlPanelEntries}. " +
+                $"Launchable apps: {_applications.Count}. " +
+                (scanResult.UnresolvedLaunchTargets == 0
+                    ? "All visible entries were matched."
+                    : $"{scanResult.UnresolvedLaunchTargets} entry/entries had no resolved executable or Start Menu shortcut.") +
+                (newNodeCount == 0
+                    ? " Saved node positions were kept."
+                    : $" Added {newNodeCount} new node(s); existing nodes stayed in place.");
 
             ScanStatus.Text = scanMessage + saveWarning;
             LayerTwoLabel.Text = $"LAYER 02  ·  INSTALLED APPS  ·  {_applications.Count}";
