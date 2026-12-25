@@ -1070,7 +1070,7 @@ public sealed partial class MainWindow : Window
             Navigate("Activity");
     }
 
-    private void ScanInstalledApplications()
+    private void ScanInstalledApplications(bool refreshPage = true)
     {
         var records = InstalledApplicationScanner.Scan();
         _apps.Clear();
@@ -1079,7 +1079,7 @@ public sealed partial class MainWindow : Window
         {
             var words = record.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var initials = words.Length >= 2
-                ? string.Concat(char.ToUpperInvariant(words[0][0]), char.ToUpperInvariant(words[1][0]))
+                ? $"{char.ToUpperInvariant(words[0][0])}{char.ToUpperInvariant(words[1][0])}"
                 : record.Name.Length >= 2 ? record.Name[..2].ToUpperInvariant() : record.Name.ToUpperInvariant();
 
             _apps.Add(new AppEntry(
@@ -1100,10 +1100,10 @@ public sealed partial class MainWindow : Window
         if (_globalSearch != null)
             _globalSearch.Text = string.Empty;
 
-        SetStatus($"Read-only inventory complete · {_apps.Count} desktop applications found");
-
-        if (_currentPage == "Applications" || _currentPage == "Overview")
+        if (refreshPage && (_currentPage == "Applications" || _currentPage == "Overview"))
             Navigate(_currentPage);
+
+        SetStatus($"Read-only inventory complete · {_apps.Count} desktop applications found");
     }
 
     private void AddSampleEvent()
