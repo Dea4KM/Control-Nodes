@@ -100,7 +100,9 @@ public sealed partial class MainWindow : Window
             new GraphNode("vcredist", "VC++ Runtime", "Runtime", "Shared C/C++ libraries", 405, 285, "#88D6C8"),
             new GraphNode("nvidia", "NVIDIA Driver", "Driver", "Graphics device software", 405, 505, "#9ACB78"),
             new GraphNode("update", "Update Agent", "Service", "Background update service", 765, 175, "#E5B77C"),
-            new GraphNode("audio", "Windows Audio", "Service", "Audio endpoint service", 765, 425, "#E5B77C")
+            new GraphNode("audio", "Windows Audio", "Service", "Audio endpoint service", 765, 425, "#E5B77C"),
+            new GraphNode("blender", "Blender", "Application", "3D creation suite", 765, 20, "#E5A66F"),
+            new GraphNode("vscode", "Visual Studio Code", "Application", "Code editor", 765, 625, "#62B6E9")
         });
 
         _links.AddRange(new[]
@@ -416,7 +418,11 @@ public sealed partial class MainWindow : Window
         foreach (var item in new[] { "All types", "Application", "Runtime", "Driver", "Service" })
             category.Items.Add(item);
         category.SelectedIndex = 0;
-        category.SelectionChanged += (_, _) => RefreshAppList();
+        category.SelectionChanged += (_, _) =>
+        {
+            _appCategorySelection = category.SelectedItem?.ToString() ?? "All types";
+            RefreshAppList();
+        };
         Grid.SetColumn(category, 1);
         controls.Children.Add(category);
         page.Children.Add(controls);
@@ -681,7 +687,7 @@ public sealed partial class MainWindow : Window
         _graphLines.Clear();
 
         _graphCanvas.Width = 1120 * _graphZoom;
-        _graphCanvas.Height = 760 * _graphZoom;
+        _graphCanvas.Height = 920 * _graphZoom;
 
         var visibleLinks = _links.Where(link =>
         {
@@ -906,7 +912,9 @@ public sealed partial class MainWindow : Window
             ["vcredist"] = new Point(405, 285),
             ["nvidia"] = new Point(405, 505),
             ["update"] = new Point(765, 175),
-            ["audio"] = new Point(765, 425)
+            ["audio"] = new Point(765, 425),
+            ["blender"] = new Point(765, 20),
+            ["vscode"] = new Point(765, 625)
         };
 
         foreach (var node in _nodes)
