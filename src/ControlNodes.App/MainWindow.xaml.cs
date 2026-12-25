@@ -20,6 +20,7 @@ public sealed partial class MainWindow : Window
     private IReadOnlyList<InstalledApplication> _applications =
         Array.Empty<InstalledApplication>();
     private List<ScatterPosition> _positions = new();
+    private List<SavedApplicationNode> _layoutHistory = new();
     private double _graphBaseSize = 2400;
     private double _spread = 280;
     private const double MinZoom = 0.35;
@@ -47,7 +48,9 @@ public sealed partial class MainWindow : Window
         // RenderTransform changes the camera without rebuilding or relaying out nodes.
         GraphCanvas.RenderTransform = _cameraTransform;
 
-        // Layer 01 is the current Windows computer. It is not loaded from a cache.
+        // Restore the last known graph immediately. The next scan still queries
+        // Windows live and reconciles this saved layout against installed apps.
+        LoadSavedLayout();
         DrawGraph();
     }
 
@@ -60,34 +63,282 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            // Each click performs a new registry and file-system scan.
-            _applications = await Task.Run(SystemScanner.ScanInstalledApplications);
-            _positions = CreateScatterPositions(_applications.Count, out _spread);
-            _graphBaseSize = Math.Max(2400, 2 * (_spread + AppNodeWidth / 2 + 110));
+            // Discovery is always live. Only the node layout is loaded from disk.
+            var discoveredApplications = await Task.Run(SystemScanner.ScanInstalledApplications);
+            var hadNoLayout = _layoutHistory.Count == 0;
+            var newNodeCount = ReconcileApplicationLayout(discoveredApplications, hadNoLayout);
 
-            DrawGraph();
+            UpdateGraphBounds(preserveCamera: !hadNoLayout);
+            DrawGraph(centerView: hadNoLayout);
 
-            ScanStatus.Text = _applications.Count == 0
+            var saveWarning = string.Empty;
+            try
+            {
+                ApplicationLayoutStore.Save(new ApplicationLayoutSnapshot
+                {
+                    SchemaVersion = 1,
+                    Nodes = _layoutHistory
+                });
+            }
+            catch (Exception saveException)
+            {
+                saveWarning = $" Layout could not be saved: {saveException.Message}";
+            }
+
+            var scanMessage = _applications.Count == 0
                 ? "Scan complete. No runnable Control Panel applications were found."
-                : $"Scan complete. Found {_applications.Count} runnable installed application(s).";
+                : $"Scan complete. Found {_applications.Count} runnable app(s). " +
+                  (newNodeCount == 0
+                      ? "Saved node positions were kept."
+                      : $"Added {newNodeCount} new node(s); existing nodes stayed in place.");
 
+            ScanStatus.Text = scanMessage + saveWarning;
             LayerTwoLabel.Text = $"LAYER 02  ·  INSTALLED APPS  ·  {_applications.Count}";
         }
         catch (Exception ex)
         {
-            _applications = Array.Empty<InstalledApplication>();
-            _positions.Clear();
-            _spread = 280;
-            _graphBaseSize = 2400;
-            DrawGraph();
-            ScanStatus.Text = $"Scan failed: {ex.Message}";
-            LayerTwoLabel.Text = "LAYER 02  ·  INSTALLED APPS  ·  SCAN FAILED";
+            // Keep the last good graph visible if a live scan fails.
+            ScanStatus.Text = $"Scan failed. The saved graph was kept: {ex.Message}";
+            LayerTwoLabel.Text = $"LAYER 02  ·  INSTALLED APPS  ·  {_applications.Count} CACHED";
         }
         finally
         {
             ScanButton.Content = "SCAN AGAIN";
             ScanButton.IsEnabled = true;
         }
+    }
+
+    private void LoadSavedLayout()
+    {
+        var snapshot = ApplicationLayoutStore.Load();
+        _layoutHistory = snapshot.Nodes;
+
+        var installedNodes = _layoutHistory
+            .Where(node => node.IsInstalled)
+            .OrderBy(node => node.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
+        _applications = installedNodes
+            .Select(node => node.ToInstalledApplication())
+            .ToArray();
+
+        _positions = installedNodes
+            .Select(node => new ScatterPosition(node.X, node.Y))
+            .ToList();
+
+        UpdateGraphBounds(preserveCamera: false);
+
+        if (_applications.Count > 0)
+        {
+            ScanStatus.Text =
+                $"Showing {_applications.Count} app node(s) from the last saved scan. Scan again to check for changes.";
+            LayerTwoLabel.Text = $"LAYER 02  ·  SAVED LAYOUT  ·  {_applications.Count}";
+        }
+    }
+
+    private int ReconcileApplicationLayout(
+        IReadOnlyList<InstalledApplication> discoveredApplications,
+        bool initializeLayout)
+    {
+        var discovered = discoveredApplications
+            .Select(application => new
+            {
+                Id = ApplicationLayoutStore.GetStableId(application),
+                Application = application
+            })
+            .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .OrderBy(item => item.Application.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
+        var previouslyKnownIds = new HashSet<string>(
+            _layoutHistory.Select(node => node.Id),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (initializeLayout)
+        {
+            _positions = CreateScatterPositions(discovered.Count, out _spread);
+            _layoutHistory.Clear();
+
+            for (var i = 0; i < discovered.Count; i++)
+            {
+                var item = discovered[i];
+                var position = _positions[i];
+
+                _layoutHistory.Add(new SavedApplicationNode
+                {
+                    Id = item.Id,
+                    DisplayName = item.Application.DisplayName,
+                    Publisher = item.Application.Publisher,
+                    Version = item.Application.Version,
+                    ExecutablePath = item.Application.ExecutablePath,
+                    X = position.X,
+                    Y = position.Y,
+                    IsInstalled = true
+                });
+            }
+        }
+        else
+        {
+            var savedById = _layoutHistory.ToDictionary(
+                node => node.Id,
+                StringComparer.OrdinalIgnoreCase);
+
+            var occupiedPositions = _layoutHistory
+                .Select(node => new ScatterPosition(node.X, node.Y))
+                .ToList();
+
+            foreach (var node in _layoutHistory)
+                node.IsInstalled = false;
+
+            foreach (var item in discovered)
+            {
+                if (savedById.TryGetValue(item.Id, out var savedNode))
+                {
+                    // Update metadata without changing this node's saved coordinates.
+                    savedNode.DisplayName = item.Application.DisplayName;
+                    savedNode.Publisher = item.Application.Publisher;
+                    savedNode.Version = item.Application.Version;
+                    savedNode.ExecutablePath = item.Application.ExecutablePath;
+                    savedNode.IsInstalled = true;
+                    continue;
+                }
+
+                // Only a genuinely new application gets a new position.
+                var newPosition = FindNextFreePosition(occupiedPositions);
+                var newNode = new SavedApplicationNode
+                {
+                    Id = item.Id,
+                    DisplayName = item.Application.DisplayName,
+                    Publisher = item.Application.Publisher,
+                    Version = item.Application.Version,
+                    ExecutablePath = item.Application.ExecutablePath,
+                    X = newPosition.X,
+                    Y = newPosition.Y,
+                    IsInstalled = true
+                };
+
+                _layoutHistory.Add(newNode);
+                savedById.Add(item.Id, newNode);
+                occupiedPositions.Add(newPosition);
+            }
+        }
+
+        // Keep the visible node order tied to the live scan, not cache insertion order.
+        var installedById = _layoutHistory
+            .Where(node => node.IsInstalled)
+            .ToDictionary(node => node.Id, StringComparer.OrdinalIgnoreCase);
+
+        _applications = discovered
+            .Select(item => installedById[item.Id].ToInstalledApplication())
+            .ToArray();
+
+        _positions = discovered
+            .Select(item =>
+            {
+                var node = installedById[item.Id];
+                return new ScatterPosition(node.X, node.Y);
+            })
+            .ToList();
+
+        return discovered.Count(item => !previouslyKnownIds.Contains(item.Id));
+    }
+
+    private void UpdateGraphBounds(bool preserveCamera)
+    {
+        var oldSize = _graphBaseSize;
+        var maxExtent = _positions.Count == 0
+            ? 320
+            : _positions.Max(position =>
+                Math.Max(
+                    Math.Abs(position.X) + AppNodeWidth / 2,
+                    Math.Abs(position.Y) + AppNodeHeight + 60));
+
+        _spread = Math.Max(320, maxExtent);
+        _graphBaseSize = Math.Max(2400, Math.Ceiling((maxExtent + 180) * 2 / 100) * 100);
+
+        if (preserveCamera && Math.Abs(_graphBaseSize - oldSize) > 0.001)
+        {
+            // The graph's origin is its canvas center. Compensate for canvas growth
+            // so changing bounds does not shift any already-visible node.
+            var centerShift = (_graphBaseSize - oldSize) / 2;
+            _cameraX += centerShift;
+            _targetCameraX += centerShift;
+            _cameraY += centerShift;
+            _targetCameraY += centerShift;
+        }
+    }
+
+    private ScatterPosition FindNextFreePosition(IReadOnlyList<ScatterPosition> occupied)
+    {
+        const double step = 48;
+        var maxExistingX = occupied.Count == 0 ? 320 : occupied.Max(position => Math.Abs(position.X));
+        var maxExistingY = occupied.Count == 0 ? 320 : occupied.Max(position => Math.Abs(position.Y));
+        var searchMargin = Math.Max(420, Math.Max(maxExistingX, maxExistingY) * 0.20);
+
+        var minX = Math.Floor((-maxExistingX - searchMargin) / step) * step;
+        var maxX = Math.Ceiling((maxExistingX + searchMargin) / step) * step;
+        var minY = Math.Floor((-maxExistingY - searchMargin) / step) * step;
+        var maxY = Math.Ceiling((maxExistingY + searchMargin) / step) * step;
+
+        var bestPosition = new ScatterPosition(maxExistingX + AppNodeWidth + 60, 0);
+        var bestScore = double.PositiveInfinity;
+
+        // Search the existing cloud for a vacant gap. Coordinates of saved nodes
+        // are never relaxed or re-randomized to make room for the newcomer.
+        for (var y = minY; y <= maxY; y += step)
+        {
+            for (var x = minX; x <= maxX; x += step)
+            {
+                var candidate = new ScatterPosition(x, y);
+                if (!IsPositionAvailable(candidate, occupied))
+                    continue;
+
+                var nearestDistanceSquared = occupied.Count == 0
+                    ? 0
+                    : occupied.Min(existing =>
+                    {
+                        var dx = candidate.X - existing.X;
+                        var dy = candidate.Y - existing.Y;
+                        return dx * dx + dy * dy;
+                    });
+
+                var distanceFromRoot = Math.Sqrt(x * x + y * y);
+                var score = Math.Sqrt(nearestDistanceSquared) + distanceFromRoot * 0.12;
+
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestPosition = candidate;
+                }
+            }
+        }
+
+        // If the current cloud is completely packed, place the new node just
+        // beyond its right edge rather than moving any existing node.
+        if (double.IsPositiveInfinity(bestScore))
+        {
+            var fallbackX = maxExistingX + AppNodeWidth + 60;
+            while (!IsPositionAvailable(new ScatterPosition(fallbackX, 0), occupied))
+                fallbackX += AppNodeWidth + 60;
+
+            bestPosition = new ScatterPosition(fallbackX, 0);
+        }
+
+        return bestPosition;
+    }
+
+    private static bool IsPositionAvailable(
+        ScatterPosition candidate,
+        IReadOnlyList<ScatterPosition> occupied)
+    {
+        // Keep the System node and its labels clear.
+        if (Math.Abs(candidate.X) < 205 && Math.Abs(candidate.Y) < 145)
+            return false;
+
+        return !occupied.Any(existing =>
+            Math.Abs(candidate.X - existing.X) < AppNodeWidth + 22 &&
+            Math.Abs(candidate.Y - existing.Y) < AppNodeHeight + 20);
     }
 
     private void DrawGraph(bool centerView = true)
