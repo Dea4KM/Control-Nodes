@@ -82,6 +82,7 @@
                 CornerRadius="16">
                 <ScrollViewer
                     x:Name="GraphScrollViewer"
+                    Loaded="GraphScrollViewer_Loaded"
                     HorizontalScrollBarVisibility="Auto"
                     VerticalScrollBarVisibility="Auto"
                     ZoomMode="Disabled">
