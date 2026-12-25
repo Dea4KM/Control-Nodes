@@ -60,34 +60,14 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         SeedSampleData();
+        ScanInstalledApplications(refreshPage: false);
         BuildShell();
         Navigate("Overview");
+        SetStatus($"Read-only inventory loaded · {_apps.Count} desktop applications");
     }
 
     private void SeedSampleData()
     {
-        _apps.AddRange(new[]
-        {
-            new AppEntry("discord", "Discord", "Application", "Discord Inc.", "1.0.9187",
-                @"C:\Users\Demo\AppData\Local\Discord", "Desktop communication client. Example inventory record.", "DC", "#C7A7FF"),
-            new AppEntry("steam", "Steam", "Application", "Valve Corporation", "2.10.91",
-                @"C:\Program Files (x86)\Steam", "Game library and desktop client. Example inventory record.", "ST", "#8AB9E8"),
-            new AppEntry("obs", "OBS Studio", "Application", "OBS Project", "31.0.3",
-                @"C:\Program Files\obs-studio", "Streaming and recording software. Example inventory record.", "OB", "#A99AFB"),
-            new AppEntry("blender", "Blender", "Application", "Blender Foundation", "4.3.2",
-                @"C:\Program Files\Blender Foundation\Blender 4.3", "3D creation suite. Example inventory record.", "BL", "#E5A66F"),
-            new AppEntry("vscode", "Visual Studio Code", "Application", "Microsoft Corporation", "1.96.4",
-                @"C:\Users\Demo\AppData\Local\Programs\Microsoft VS Code", "Code editor. Example inventory record.", "VS", "#62B6E9"),
-            new AppEntry("vcredist", "Microsoft Visual C++ Runtime", "Runtime", "Microsoft Corporation", "14.42",
-                @"C:\Windows\System32", "Shared C/C++ runtime component. Example inventory record.", "VC", "#88D6C8"),
-            new AppEntry("webview", "Microsoft Edge WebView2", "Runtime", "Microsoft Corporation", "131.0",
-                @"C:\Program Files (x86)\Microsoft\EdgeWebView", "Embedded web runtime. Example inventory record.", "WV", "#77CDBB"),
-            new AppEntry("nvidia", "NVIDIA Display Driver", "Driver", "NVIDIA Corporation", "566.36",
-                @"C:\Windows\System32\DriverStore", "Display driver package. Example inventory record.", "NV", "#9ACB78"),
-            new AppEntry("audio", "Windows Audio Service", "Service", "Microsoft Corporation", "10.0",
-                @"C:\Windows\System32\svchost.exe", "Windows audio service. Example inventory record.", "AU", "#D5B57C")
-        });
-
         _nodes.AddRange(new[]
         {
             new GraphNode("discord", "Discord", "Application", "Chat and community client", 52, 65, "#C7A7FF"),
@@ -193,7 +173,7 @@ public sealed partial class MainWindow : Window
             Children =
             {
                 new Ellipse { Width = 6, Height = 6, Fill = Brush("#C7F36B"), VerticalAlignment = VerticalAlignment.Center },
-                Label("SANDBOX MODE", 9, "#C7F36B", true)
+                Label("LIVE INVENTORY + DEMO GRAPH", 9, "#C7F36B", true)
             }
         });
         notice.Children.Add(Label("All records are fictional demo data. Nothing is being scanned or monitored.", 10, "#91A09D"));
@@ -343,19 +323,19 @@ public sealed partial class MainWindow : Window
     private UIElement BuildOverviewPage()
     {
         var page = NewPage();
-        page.Children.Add(PageHeading("A map of the moving parts.", "A small interactive concept for understanding software, shared components and change."));
+        page.Children.Add(PageHeading("Your Windows software, in one place.", "The application list is real registry inventory. Relationships and activity are still demo concepts."));
 
         var metrics = new Grid { ColumnSpacing = 12 };
         for (var i = 0; i < 3; i++)
             metrics.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        metrics.Children.Add(MetricCard("APPLICATION RECORDS", _apps.Count.ToString(CultureInfo.InvariantCulture), "Example entries in this session", "#C7F36B", 0));
-        metrics.Children.Add(MetricCard("GRAPH NODES", _nodes.Count.ToString(CultureInfo.InvariantCulture), "Applications and shared components", "#88D6C8", 1));
-        metrics.Children.Add(MetricCard("ACTIVITY EVENTS", _activity.Count.ToString("00", CultureInfo.InvariantCulture), "Events in the sample timeline", "#A99AFB", 2));
+        metrics.Children.Add(MetricCard("INSTALLED APP RECORDS", _apps.Count.ToString(CultureInfo.InvariantCulture), "Found in Windows uninstall registry", "#C7F36B", 0));
+        metrics.Children.Add(MetricCard("DEMO GRAPH NODES", _nodes.Count.ToString(CultureInfo.InvariantCulture), "Illustrative relationships only", "#88D6C8", 1));
+        metrics.Children.Add(MetricCard("DEMO ACTIVITY EVENTS", _activity.Count.ToString("00", CultureInfo.InvariantCulture), "Illustrative timeline entries", "#A99AFB", 2));
         page.Children.Add(metrics);
 
         var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         actionRow.Children.Add(ActionButton("＋  Simulate an install", SimulateInstall, true));
-        actionRow.Children.Add(ActionButton("↻  Run sample scan", RunSampleScan, false));
+        actionRow.Children.Add(ActionButton("↻  Scan installed apps", ScanInstalledApplications, false));
         actionRow.Children.Add(ActionButton("Open relationship map  →", () => Navigate("Relationships"), false));
         page.Children.Add(actionRow);
 
@@ -398,10 +378,11 @@ public sealed partial class MainWindow : Window
     private UIElement BuildApplicationsPage()
     {
         var page = NewPage();
-        page.Children.Add(PageHeading("Application inventory", "A searchable example catalogue. Select an entry to inspect its metadata."));
+        page.Children.Add(PageHeading("Installed applications", "Read-only entries discovered in the Windows uninstall registry. Select an entry to inspect its metadata."));
 
         var controls = new Grid { ColumnSpacing = 10 };
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var search = new TextBox
         {
@@ -440,6 +421,10 @@ public sealed partial class MainWindow : Window
         };
         Grid.SetColumn(category, 1);
         controls.Children.Add(category);
+
+        var scanButton = ActionButton("↻  Scan now", ScanInstalledApplications, false);
+        Grid.SetColumn(scanButton, 2);
+        controls.Children.Add(scanButton);
         page.Children.Add(controls);
 
         var split = new Grid { ColumnSpacing = 14 };
@@ -592,7 +577,7 @@ public sealed partial class MainWindow : Window
         AddDetail("Publisher", app.Publisher);
         AddDetail("Version", app.Version);
         AddDetail("Install location", app.Location);
-        AddDetail("Record status", "Illustrative sample");
+        AddDetail("Inventory source", app.Source);
 
         _appInspectorHost.Children.Add(ActionButton("Find in relationship map", () =>
         {
@@ -1063,7 +1048,7 @@ public sealed partial class MainWindow : Window
         var id = "northstar-" + _simulatedInstallCount.ToString(CultureInfo.InvariantCulture);
         var name = _simulatedInstallCount == 1 ? "Northstar Capture" : "Northstar Capture " + _simulatedInstallCount;
         var app = new AppEntry(id, name, "Application", "Northstar Labs", "0.1.0-demo",
-            @"C:\Demo\Northstar Capture", "A fictional app added by the Simulate install action.", "NC", "#C7F36B");
+            @"C:\Demo\Northstar Capture", "A fictional app added by the Simulate install action.", "NC", "#C7F36B", "Demo record · simulated");
         _apps.Add(app);
         _nodes.Add(new GraphNode(id, name, "Application", "New demo application", 52, 685 + (_simulatedInstallCount - 1) * 112, "#C7F36B"));
         _links.Add(new GraphLink(id, "vcredist", "Example runtime link"));
@@ -1085,13 +1070,40 @@ public sealed partial class MainWindow : Window
             Navigate("Activity");
     }
 
-    private void RunSampleScan()
+    private void ScanInstalledApplications()
     {
-        _sampleScanCount++;
-        _activity.Insert(0, new ActivityEntry(DateTime.Now, "Inventory", "Sample scan #" + _sampleScanCount.ToString(CultureInfo.InvariantCulture) + " completed",
-            "The demo refreshed its in-memory sample records. No disks, registry keys or Windows services were queried."));
-        SetStatus("Sample scan complete · no system access performed");
-        Navigate(_currentPage);
+        var records = InstalledApplicationScanner.Scan();
+        _apps.Clear();
+
+        foreach (var record in records)
+        {
+            var words = record.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var initials = words.Length >= 2
+                ? string.Concat(char.ToUpperInvariant(words[0][0]), char.ToUpperInvariant(words[1][0]))
+                : record.Name.Length >= 2 ? record.Name[..2].ToUpperInvariant() : record.Name.ToUpperInvariant();
+
+            _apps.Add(new AppEntry(
+                record.Id,
+                record.Name,
+                "Application",
+                string.IsNullOrWhiteSpace(record.Publisher) ? "Publisher not reported" : record.Publisher,
+                record.Version,
+                record.InstallLocation,
+                "Discovered from the Windows uninstall registry. This scan reads registration metadata; it does not inspect application files.",
+                initials,
+                "#88D6C8",
+                record.RegistrySource));
+        }
+
+        _selectedAppId = _apps.FirstOrDefault()?.Id ?? string.Empty;
+        _appQuery = string.Empty;
+        if (_globalSearch != null)
+            _globalSearch.Text = string.Empty;
+
+        SetStatus($"Read-only inventory complete · {_apps.Count} desktop applications found");
+
+        if (_currentPage == "Applications" || _currentPage == "Overview")
+            Navigate(_currentPage);
     }
 
     private void AddSampleEvent()
@@ -1209,8 +1221,9 @@ public sealed partial class MainWindow : Window
         public string Description { get; }
         public string Initials { get; }
         public string Accent { get; }
+        public string Source { get; }
 
-        public AppEntry(string id, string name, string category, string publisher, string version, string location, string description, string initials, string accent)
+        public AppEntry(string id, string name, string category, string publisher, string version, string location, string description, string initials, string accent, string source = "Demo data")
         {
             Id = id;
             Name = name;
@@ -1221,6 +1234,7 @@ public sealed partial class MainWindow : Window
             Description = description;
             Initials = initials;
             Accent = accent;
+            Source = source;
         }
     }
 
