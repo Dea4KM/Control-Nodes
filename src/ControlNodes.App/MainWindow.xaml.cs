@@ -256,7 +256,7 @@ public sealed partial class MainWindow : Window
         var point = e.GetCurrentPoint(GraphScrollViewer);
 
         // Only the primary mouse button pans; touch and pen pointers can pan directly.
-        if (e.Pointer.PointerDeviceType == Windows.Devices.Input.PointerDeviceType.Mouse &&
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse &&
             !point.Properties.IsLeftButtonPressed)
         {
             return;
