@@ -1,125 +1,156 @@
 using Microsoft.Win32;
-using System.Diagnostics;
 
 namespace ControlNodes;
 
-internal sealed record ScannedNode(string Status, string Details, string Location);
-
-internal sealed record SystemScan(
-    DateTimeOffset ScannedAt,
-    ScannedNode Roblox,
-    ScannedNode Nvidia);
+internal sealed record InstalledApplication(
+    string DisplayName,
+    string? Publisher,
+    string? Version,
+    string ExecutablePath);
 
 internal static class SystemScanner
 {
-    private const string DisplayClassKey =
-        @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    private const string UninstallRegistryPath =
+        @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
-    public static SystemScan Scan()
+    private static readonly (RegistryHive Hive, RegistryView View)[] RegistryLocations =
+    [
+        (RegistryHive.LocalMachine, RegistryView.Registry64),
+        (RegistryHive.LocalMachine, RegistryView.Registry32),
+        (RegistryHive.CurrentUser, RegistryView.Registry64),
+        (RegistryHive.CurrentUser, RegistryView.Registry32)
+    ];
+
+    public static IReadOnlyList<InstalledApplication> ScanInstalledApplications()
     {
-        // These are fresh registry and file-system reads on every scan.
-        var roblox = FindRoblox();
-        var nvidia = FindNvidia();
+        var applicationsByPath = new Dictionary<string, InstalledApplication>(
+            StringComparer.OrdinalIgnoreCase);
 
-        return new SystemScan(DateTimeOffset.Now, roblox, nvidia);
+        // These are the registry locations used by Programs and Features.
+        // They are read from Windows each time the user presses Scan.
+        foreach (var (hive, view) in RegistryLocations)
+            ScanRegistryLocation(hive, view, applicationsByPath);
+
+        return applicationsByPath.Values
+            .OrderBy(application => application.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
     }
 
-    private static ScannedNode FindNvidia()
+    private static void ScanRegistryLocation(
+        RegistryHive hive,
+        RegistryView view,
+        IDictionary<string, InstalledApplication> results)
     {
         try
         {
-            using var displayClass = Registry.LocalMachine.OpenSubKey(DisplayClassKey);
+            using var baseKey = RegistryKey.OpenBaseKey(hive, view);
+            using var uninstallKey = baseKey.OpenSubKey(UninstallRegistryPath);
 
-            if (displayClass is null)
-                return NotFound("NVIDIA display-driver registry information was not available.");
+            if (uninstallKey is null)
+                return;
 
-            foreach (var subKeyName in displayClass.GetSubKeyNames())
+            foreach (var subKeyName in uninstallKey.GetSubKeyNames())
             {
-                using var driverKey = displayClass.OpenSubKey(subKeyName);
-                if (driverKey is null)
-                    continue;
+                try
+                {
+                    using var appKey = uninstallKey.OpenSubKey(subKeyName);
+                    if (appKey is null)
+                        continue;
 
-                var description = Convert.ToString(driverKey.GetValue("DriverDesc"));
-                var provider = Convert.ToString(driverKey.GetValue("ProviderName"));
+                    var displayName = Convert.ToString(appKey.GetValue("DisplayName"))?.Trim();
+                    if (string.IsNullOrWhiteSpace(displayName))
+                        continue;
 
-                var isNvidia =
-                    (description?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (provider?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) ?? false);
+                    if (IsTrue(appKey.GetValue("SystemComponent")) ||
+                        IsTrue(appKey.GetValue("NoDisplay")) ||
+                        !string.IsNullOrWhiteSpace(Convert.ToString(appKey.GetValue("ParentKeyName"))))
+                    {
+                        continue;
+                    }
 
-                if (!isNvidia)
-                    continue;
+                    var releaseType = Convert.ToString(appKey.GetValue("ReleaseType"));
+                    if (!string.IsNullOrWhiteSpace(releaseType) &&
+                        (releaseType.Contains("update", StringComparison.OrdinalIgnoreCase) ||
+                         releaseType.Contains("hotfix", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
 
-                var version = Convert.ToString(driverKey.GetValue("DriverVersion"));
-                var displayName = string.IsNullOrWhiteSpace(description)
-                    ? "NVIDIA display adapter"
-                    : description;
+                    var executablePath = ResolveDisplayIcon(
+                        Convert.ToString(appKey.GetValue("DisplayIcon")));
 
-                var versionText = string.IsNullOrWhiteSpace(version)
-                    ? "Driver version not reported"
-                    : $"Driver version {version}";
+                    // Keep only installed entries whose application executable exists.
+                    if (executablePath is null)
+                        continue;
 
-                return new ScannedNode(
-                    "DETECTED",
-                    $"{displayName}\n{versionText}",
-                    $@"HKLM\{DisplayClassKey}\{subKeyName}");
+                    var publisher = Convert.ToString(appKey.GetValue("Publisher"))?.Trim();
+                    var version = Convert.ToString(appKey.GetValue("DisplayVersion"))?.Trim();
+
+                    results.TryAdd(
+                        executablePath,
+                        new InstalledApplication(displayName, publisher, version, executablePath));
+                }
+                catch
+                {
+                    // A single unreadable or malformed uninstall entry should not stop the scan.
+                }
             }
-
-            return NotFound("No NVIDIA display driver was found in the Windows display-driver registry.");
         }
-        catch (Exception ex)
+        catch
         {
-            return new ScannedNode("SCAN ERROR", ex.Message, "Windows registry");
+            // Some registry hives or views may be unavailable; scan the remaining locations.
         }
     }
 
-    private static ScannedNode FindRoblox()
+    private static bool IsTrue(object? value)
     {
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (value is null)
+            return false;
 
-        if (string.IsNullOrWhiteSpace(localAppData))
-            return NotFound("The Local AppData folder could not be resolved.");
-
-        var versionsPath = Path.Combine(localAppData, "Roblox", "Versions");
-
-        try
+        return value switch
         {
-            if (!Directory.Exists(versionsPath))
-                return NotFound("Roblox Player was not found in its standard Local AppData install location.", versionsPath);
-
-            var candidates = new List<FileInfo>();
-
-            foreach (var versionDirectory in Directory.EnumerateDirectories(versionsPath, "version-*"))
-            {
-                var executable = Path.Combine(versionDirectory, "RobloxPlayerBeta.exe");
-                if (File.Exists(executable))
-                    candidates.Add(new FileInfo(executable));
-            }
-
-            var player = candidates
-                .OrderByDescending(file => file.LastWriteTimeUtc)
-                .FirstOrDefault();
-
-            if (player is null)
-                return NotFound("No RobloxPlayerBeta.exe was found in the Roblox Versions folder.", versionsPath);
-
-            var fileVersion = FileVersionInfo.GetVersionInfo(player.FullName).FileVersion;
-            var versionText = string.IsNullOrWhiteSpace(fileVersion)
-                ? "Version information unavailable"
-                : $"Version {fileVersion}";
-
-            return new ScannedNode(
-                "DETECTED",
-                $"Roblox Player\n{versionText}",
-                player.FullName);
-        }
-        catch (Exception ex)
-        {
-            return new ScannedNode("SCAN ERROR", ex.Message, versionsPath);
-        }
+            int number => number != 0,
+            long number => number != 0,
+            string text => text == "1" ||
+                           text.Equals("true", StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
     }
 
-    private static ScannedNode NotFound(string message, string location = "Not found")
+    private static string? ResolveDisplayIcon(string? displayIcon)
     {
-        return new ScannedNode("NOT FOUND", message, location);
+        if (string.IsNullOrWhiteSpace(displayIcon))
+            return null;
+
+        var expanded = Environment.ExpandEnvironmentVariables(displayIcon.Trim());
+        string candidate;
+
+        if (expanded.StartsWith('"'))
+        {
+            var closingQuote = expanded.IndexOf('"', 1);
+            if (closingQuote <= 1)
+                return null;
+
+            candidate = expanded[1..closingQuote];
+        }
+        else
+        {
+            // DisplayIcon values commonly end with ",0" to indicate an icon index.
+            // Keep the executable path and discard that optional icon index.
+            var exeEnd = expanded.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+            if (exeEnd < 0)
+                return null;
+
+            candidate = expanded[..(exeEnd + 4)].Trim();
+        }
+
+        if (!Path.IsPathRooted(candidate) ||
+            !string.Equals(Path.GetExtension(candidate), ".exe", StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(candidate))
+        {
+            return null;
+        }
+
+        return Path.GetFullPath(candidate);
     }
 }
