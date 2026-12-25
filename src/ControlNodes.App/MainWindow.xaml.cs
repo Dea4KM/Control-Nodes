@@ -1070,7 +1070,9 @@ public sealed partial class MainWindow : Window
             Navigate("Activity");
     }
 
-    private void ScanInstalledApplications(bool refreshPage = true)
+    private void ScanInstalledApplications() => ScanInstalledApplications(refreshPage: true);
+
+    private void ScanInstalledApplications(bool refreshPage)
     {
         var records = InstalledApplicationScanner.Scan();
         _apps.Clear();
