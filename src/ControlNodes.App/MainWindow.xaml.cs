@@ -409,7 +409,7 @@ public sealed partial class MainWindow : Window
         };
         foreach (var item in new[] { "All types", "Application", "Runtime", "Driver", "Service" })
             category.Items.Add(item);
-        category.SelectedIndex = 0;
+        category.SelectedItem = _appCategorySelection;
         category.SelectionChanged += (_, _) =>
         {
             _appCategorySelection = category.SelectedItem?.ToString() ?? "All types";
@@ -794,8 +794,13 @@ public sealed partial class MainWindow : Window
         if (sender is not Border card || card.Tag is not GraphNode node)
             return;
 
+        var wasDragged = _dragMoved;
+        _draggedCard = null;
+        _draggedNode = null;
+        _dragMoved = false;
         card.ReleasePointerCapture(e.Pointer);
-        if (!_dragMoved)
+
+        if (!wasDragged)
         {
             _selectedGraphNodeId = node.Id;
             DrawGraph();
@@ -806,9 +811,6 @@ public sealed partial class MainWindow : Window
             SetStatus("Moved node · " + node.Name);
         }
 
-        _draggedCard = null;
-        _draggedNode = null;
-        _dragMoved = false;
         e.Handled = true;
     }
 
