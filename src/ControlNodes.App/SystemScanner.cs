@@ -13,7 +13,10 @@ internal sealed record InstalledApplication(
 internal sealed record ApplicationScanResult(
     IReadOnlyList<InstalledApplication> Applications,
     int VisibleControlPanelEntries,
-    int UnresolvedLaunchTargets);
+    IReadOnlyList<string> UnresolvedDisplayNames)
+{
+    public int UnresolvedLaunchTargets => UnresolvedDisplayNames.Count;
+}
 
 internal static class SystemScanner
 {
@@ -36,7 +39,7 @@ internal static class SystemScanner
             StringComparer.OrdinalIgnoreCase);
         var startMenuTargets = BuildStartMenuTargetIndex();
         var visibleEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var unresolvedTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unresolvedTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         // These are the registry locations used by Programs and Features.
         // They are read from Windows each time the user presses Scan.
@@ -55,7 +58,10 @@ internal static class SystemScanner
             .OrderBy(application => application.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
 
-        return new ApplicationScanResult(applications, visibleEntries.Count, unresolvedTargets.Count);
+        return new ApplicationScanResult(
+            applications,
+            visibleEntries.Count,
+            unresolvedTargets.Values.OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToArray());
     }
 
     private static void ScanRegistryLocation(
@@ -64,7 +70,7 @@ internal static class SystemScanner
         IReadOnlyDictionary<string, string> startMenuTargets,
         IDictionary<string, InstalledApplication> results,
         ISet<string> visibleEntries,
-        ISet<string> unresolvedTargets)
+        IDictionary<string, string> unresolvedTargets)
     {
         try
         {
@@ -119,13 +125,14 @@ internal static class SystemScanner
                     // Keep the entry visible only when a real launchable executable is found.
                     if (executablePath is null)
                     {
-                        unresolvedTargets.Add(identity);
+                        unresolvedTargets.TryAdd(identity, displayName);
                         continue;
                     }
 
                     results.TryAdd(
                         identity,
                         new InstalledApplication(displayName, publisher, version, executablePath));
+                    unresolvedTargets.Remove(identity);
                 }
                 catch
                 {
