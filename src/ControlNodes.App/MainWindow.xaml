@@ -26,21 +26,36 @@
                         FontWeight="SemiBold"
                         Foreground="#E8E3D9" />
                 </StackPanel>
-                <Button
-                    x:Name="ScanButton"
-                    Grid.Column="1"
-                    Content="↻   RESCAN"
-                    Click="ScanButton_Click"
-                    Height="40"
-                    MinWidth="132"
-                    Padding="16,0"
-                    Background="#171C24"
-                    Foreground="#D7DCE4"
-                    BorderBrush="#39424F"
-                    BorderThickness="1"
-                    FontSize="11"
-                    FontWeight="SemiBold"
-                    VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <Button
+                        x:Name="ResetViewButton"
+                        Content="RESET VIEW"
+                        Click="ResetViewButton_Click"
+                        Height="40"
+                        MinWidth="104"
+                        Padding="14,0"
+                        Background="#121821"
+                        Foreground="#AEB8C6"
+                        BorderBrush="#303A48"
+                        BorderThickness="1"
+                        FontSize="10"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center" />
+                    <Button
+                        x:Name="ScanButton"
+                        Content="↻   RESCAN"
+                        Click="ScanButton_Click"
+                        Height="40"
+                        MinWidth="132"
+                        Padding="16,0"
+                        Background="#171C24"
+                        Foreground="#D7DCE4"
+                        BorderBrush="#39424F"
+                        BorderThickness="1"
+                        FontSize="11"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center" />
+                </StackPanel>
             </Grid>
 
             <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="12">
@@ -76,11 +91,12 @@
                 <ScrollViewer
                     x:Name="GraphScrollViewer"
                     Loaded="GraphScrollViewer_Loaded"
+                    SizeChanged="GraphScrollViewer_SizeChanged"
                     HorizontalScrollBarVisibility="Hidden"
                     VerticalScrollBarVisibility="Hidden"
-                    ZoomMode="Enabled"
-                    MinZoomFactor="0.5"
-                    MaxZoomFactor="2.2">
+                    HorizontalScrollMode="Disabled"
+                    VerticalScrollMode="Disabled"
+                    ZoomMode="Disabled">
                     <Canvas
                         x:Name="GraphCanvas"
                         Width="900"
@@ -99,7 +115,7 @@
                     VerticalAlignment="Center" />
                 <TextBlock
                     Grid.Column="1"
-                    Text="SCROLL TO ZOOM"
+                    Text="WHEEL TO ZOOM  ·  DRAG TO PAN"
                     FontSize="9"
                     FontWeight="SemiBold"
                     CharacterSpacing="100"
