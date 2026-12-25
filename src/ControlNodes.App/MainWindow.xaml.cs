@@ -116,6 +116,12 @@ public sealed partial class MainWindow : Window
 
         DrawSystemNode(centerX, centerY);
         AppCountText.Text = $"{count} APPS";
+
+        // Keep the System node at the center of the visible area when the graph grows.
+        GraphScrollViewer.UpdateLayout();
+        var horizontalOffset = Math.Max(0, centerX - GraphScrollViewer.ViewportWidth / 2);
+        var verticalOffset = Math.Max(0, centerY - GraphScrollViewer.ViewportHeight / 2);
+        GraphScrollViewer.ChangeView(horizontalOffset, verticalOffset, null, true);
     }
 
     private void DrawSystemNode(double centerX, double centerY)
