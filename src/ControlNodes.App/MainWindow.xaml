@@ -76,7 +76,6 @@
                 <ScrollViewer
                     x:Name="GraphScrollViewer"
                     Loaded="GraphScrollViewer_Loaded"
-                    PointerWheelChanged="GraphScrollViewer_PointerWheelChanged"
                     HorizontalScrollBarVisibility="Hidden"
                     VerticalScrollBarVisibility="Hidden"
                     ZoomMode="Disabled">
