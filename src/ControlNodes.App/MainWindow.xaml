@@ -2,7 +2,7 @@
     x:Class="ControlNodes.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Neon Snake — Control Nodes demo">
+    Title="BLOCK//DROP — Tetris">
     <Grid
         x:Name="GameRoot"
         Background="#080D18"
@@ -17,13 +17,13 @@
             <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
                 <StackPanel Spacing="3" VerticalAlignment="Center">
                     <TextBlock
-                        Text="CONTROL NODES  /  ARCADE 01"
+                        Text="CONTROL NODES  /  ARCADE 02"
                         FontSize="10"
                         FontWeight="SemiBold"
                         CharacterSpacing="180"
                         Foreground="#7C91A7" />
                     <TextBlock
-                        Text="NEON SNAKE"
+                        Text="BLOCK//DROP"
                         FontSize="32"
                         FontWeight="Bold"
                         Foreground="#EAF2FF" />
@@ -56,35 +56,97 @@
 
             <Grid
                 Grid.Row="1"
-                ColumnDefinitions="Auto,*"
-                ColumnSpacing="26"
-                VerticalAlignment="Center">
+                ColumnDefinitions="210,Auto,210"
+                ColumnSpacing="24"
+                VerticalAlignment="Center"
+                HorizontalAlignment="Center">
+                <StackPanel
+                    Grid.Column="0"
+                    Width="210"
+                    Spacing="16"
+                    VerticalAlignment="Center">
+                    <Border
+                        Padding="16"
+                        Background="#111D2D"
+                        BorderBrush="#283A52"
+                        BorderThickness="1"
+                        CornerRadius="16">
+                        <StackPanel Spacing="10">
+                            <TextBlock
+                                Text="HOLD"
+                                FontSize="10"
+                                FontWeight="Bold"
+                                CharacterSpacing="140"
+                                Foreground="#8194AD" />
+                            <Canvas
+                                x:Name="HoldCanvas"
+                                Width="120"
+                                Height="108"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                Text="C  /  SHIFT"
+                                FontSize="9"
+                                FontWeight="SemiBold"
+                                CharacterSpacing="90"
+                                Foreground="#71839B"
+                                HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border
+                        Padding="16"
+                        Background="#111D2D"
+                        BorderBrush="#283A52"
+                        BorderThickness="1"
+                        CornerRadius="16">
+                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="14">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="SCORE" FontSize="9" FontWeight="SemiBold" CharacterSpacing="110" Foreground="#8194AD" />
+                                <TextBlock x:Name="ScoreText" Text="000000" FontSize="27" FontWeight="Bold" FontFamily="Consolas" Foreground="#B9F36B" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Text="BEST" FontSize="9" FontWeight="SemiBold" CharacterSpacing="110" Foreground="#8194AD" />
+                                <TextBlock x:Name="BestText" Text="000000" FontSize="27" FontWeight="Bold" FontFamily="Consolas" Foreground="#EAF2FF" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Spacing="4">
+                                <TextBlock Text="LINES" FontSize="9" FontWeight="SemiBold" CharacterSpacing="110" Foreground="#8194AD" />
+                                <TextBlock x:Name="LinesText" Text="00" FontSize="24" FontWeight="Bold" FontFamily="Consolas" Foreground="#EAF2FF" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                                <TextBlock Text="LEVEL" FontSize="9" FontWeight="SemiBold" CharacterSpacing="110" Foreground="#8194AD" />
+                                <TextBlock x:Name="LevelText" Text="01" FontSize="24" FontWeight="Bold" FontFamily="Consolas" Foreground="#EAF2FF" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
                 <Border
+                    Grid.Column="1"
                     Padding="12"
                     Background="#101A2A"
                     BorderBrush="#26364D"
                     BorderThickness="1"
                     CornerRadius="18"
                     VerticalAlignment="Center">
-                    <Grid Width="480" Height="480">
+                    <Grid Width="300" Height="600">
                         <Canvas
                             x:Name="GameCanvas"
-                            Width="480"
-                            Height="480"
+                            Width="300"
+                            Height="600"
                             Background="#0B1423" />
 
                         <Border
                             x:Name="Overlay"
-                            Background="#D9081020"
+                            Background="#E5081020"
                             CornerRadius="8">
                             <StackPanel
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
-                                MaxWidth="340"
-                                Spacing="11">
+                                MaxWidth="260"
+                                Spacing="12">
                                 <TextBlock
                                     x:Name="OverlayEyebrow"
-                                    Text="ARCADE 01  /  READY"
+                                    Text="ARCADE 02  /  READY"
                                     FontSize="10"
                                     FontWeight="Bold"
                                     CharacterSpacing="160"
@@ -92,20 +154,20 @@
                                     TextAlignment="Center" />
                                 <TextBlock
                                     x:Name="OverlayTitle"
-                                    Text="READY TO PLAY"
-                                    FontSize="28"
+                                    Text="READY TO STACK?"
+                                    FontSize="25"
                                     FontWeight="Bold"
                                     Foreground="#F1F6FF"
                                     TextAlignment="Center" />
                                 <TextBlock
                                     x:Name="OverlayMessage"
-                                    Text="Collect the glowing dots. Avoid the walls and your own tail."
+                                    Text="Fit the falling pieces together. Clear lines to score and level up."
                                     FontSize="13"
                                     Foreground="#AABAD0"
                                     TextAlignment="Center"
                                     TextWrapping="Wrap" />
                                 <TextBlock
-                                    Text="ARROWS  /  WASD TO MOVE"
+                                    Text="ENTER OR START GAME"
                                     FontSize="10"
                                     FontWeight="SemiBold"
                                     CharacterSpacing="100"
@@ -117,48 +179,36 @@
                 </Border>
 
                 <StackPanel
-                    Grid.Column="1"
-                    Width="260"
+                    Grid.Column="2"
+                    Width="210"
                     Spacing="16"
                     VerticalAlignment="Center">
                     <Border
-                        Padding="18"
+                        Padding="16"
                         Background="#111D2D"
                         BorderBrush="#283A52"
                         BorderThickness="1"
                         CornerRadius="16">
-                        <Grid ColumnDefinitions="*,*">
-                            <StackPanel Spacing="5">
-                                <TextBlock
-                                    Text="SCORE"
-                                    FontSize="10"
-                                    FontWeight="SemiBold"
-                                    CharacterSpacing="120"
-                                    Foreground="#8194AD" />
-                                <TextBlock
-                                    x:Name="ScoreText"
-                                    Text="000"
-                                    FontSize="36"
-                                    FontWeight="Bold"
-                                    FontFamily="Consolas"
-                                    Foreground="#B9F36B" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Spacing="5">
-                                <TextBlock
-                                    Text="BEST"
-                                    FontSize="10"
-                                    FontWeight="SemiBold"
-                                    CharacterSpacing="120"
-                                    Foreground="#8194AD" />
-                                <TextBlock
-                                    x:Name="BestText"
-                                    Text="000"
-                                    FontSize="36"
-                                    FontWeight="Bold"
-                                    FontFamily="Consolas"
-                                    Foreground="#EAF2FF" />
-                            </StackPanel>
-                        </Grid>
+                        <StackPanel Spacing="10">
+                            <TextBlock
+                                Text="NEXT"
+                                FontSize="10"
+                                FontWeight="Bold"
+                                CharacterSpacing="140"
+                                Foreground="#8194AD" />
+                            <Canvas
+                                x:Name="NextCanvas"
+                                Width="120"
+                                Height="108"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                Text="UP NEXT"
+                                FontSize="9"
+                                FontWeight="SemiBold"
+                                CharacterSpacing="90"
+                                Foreground="#71839B"
+                                HorizontalAlignment="Center" />
+                        </StackPanel>
                     </Border>
 
                     <StackPanel Spacing="7">
@@ -176,16 +226,24 @@
                             CornerRadius="12">
                             <StackPanel Spacing="8">
                                 <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="Move" FontSize="12" Foreground="#AABAD0" />
-                                    <TextBlock Grid.Column="1" Text="↑ ↓ ← →  /  W A S D" FontSize="11" FontWeight="SemiBold" Foreground="#EAF2FF" />
+                                    <TextBlock Text="Move" FontSize="11" Foreground="#AABAD0" />
+                                    <TextBlock Grid.Column="1" Text="← →" FontSize="11" FontWeight="SemiBold" Foreground="#EAF2FF" />
                                 </Grid>
                                 <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="Pause" FontSize="12" Foreground="#AABAD0" />
-                                    <TextBlock Grid.Column="1" Text="SPACE  /  P" FontSize="11" FontWeight="SemiBold" Foreground="#EAF2FF" />
+                                    <TextBlock Text="Soft drop" FontSize="11" Foreground="#AABAD0" />
+                                    <TextBlock Grid.Column="1" Text="↓" FontSize="11" FontWeight="SemiBold" Foreground="#EAF2FF" />
                                 </Grid>
                                 <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="Restart" FontSize="12" Foreground="#AABAD0" />
-                                    <TextBlock Grid.Column="1" Text="R" FontSize="11" FontWeight="SemiBold" Foreground="#EAF2FF" />
+                                    <TextBlock Text="Rotate" FontSize="11" Foreground="#AABAD0" />
+                                    <TextBlock Grid.Column="1" Text="↑ / X   ·   Z" FontSize="11" FontWeight="SemiBold" Foreground="#EAF2FF" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="Hard drop" FontSize="11" Foreground="#AABAD0" />
+                                    <TextBlock Grid.Column="1" Text="SPACE" FontSize="11" FontWeight="SemiBold" Foreground="#EAF2FF" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="Pause" FontSize="11" Foreground="#AABAD0" />
+                                    <TextBlock Grid.Column="1" Text="P" FontSize="11" FontWeight="SemiBold" Foreground="#EAF2FF" />
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -229,11 +287,11 @@
                         IsEnabled="False" />
 
                     <TextBlock
-                        Text="The snake gets faster every five dots. Best score resets when you close the demo."
-                        FontSize="11"
+                        Text="Clear four lines at once for a TETRIS. Speed increases every ten lines."
+                        FontSize="10"
                         Foreground="#71839B"
                         TextWrapping="Wrap"
-                        LineHeight="17" />
+                        LineHeight="16" />
                 </StackPanel>
             </Grid>
         </Grid>
