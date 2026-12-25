@@ -54,7 +54,6 @@ public sealed partial class MainWindow : Window
     private double _dragStartTop;
     private bool _dragMoved;
     private int _simulatedInstallCount;
-    private int _sampleScanCount;
 
     public MainWindow()
     {
