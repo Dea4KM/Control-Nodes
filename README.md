@@ -1,6 +1,6 @@
-# Neon Snake — Control Nodes demo
+# BLOCK//DROP — Tetris
 
-A small native Windows arcade game built with C# and WinUI 3. This is a throwaway demo to verify the app workflow, not a design decision for the eventual Control Nodes product.
+A small native Windows arcade game built with C# and WinUI 3. This is a throwaway demo to exercise the app workflow, not a design decision for the eventual Control Nodes product.
 
 ## Run it
 
@@ -13,11 +13,18 @@ Requirements: Windows 10 version 19041 or newer, the .NET 10 SDK, and Visual Stu
 
 ## Controls
 
-- **Arrow keys** or **W A S D** — steer
-- **Space** or **P** — pause / resume
-- **R** — restart
-- **Start / Resume** and **Pause** buttons are also available in the window.
+| Key | Action |
+| --- | --- |
+| ← / A, → / D | Move left / right |
+| ↓ / S | Soft drop |
+| ↑ / X | Rotate clockwise |
+| Z | Rotate counter-clockwise |
+| Space | Hard drop |
+| C / Shift | Hold or swap the current piece |
+| P | Pause / resume |
+| R | Restart |
+| Enter | Start / resume |
 
-Collect the glowing food, avoid the walls and your own tail, and try to beat your best score for the current session.
+Fit the seven tetrominoes together, clear complete rows, and survive as the drop speed increases. The game uses a seven-piece random bag, a landing ghost, next-piece preview, hold slot, line and level tracking, and session-best score.
 
 The game is self-contained: it does not scan, modify, or monitor anything on the PC.
