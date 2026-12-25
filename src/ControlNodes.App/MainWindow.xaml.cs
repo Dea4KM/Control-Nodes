@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Text;
 using Windows.UI;
 
@@ -21,6 +22,7 @@ public sealed partial class MainWindow : Window
     private double _graphBaseSize = 2400;
     private double _spread = 280;
     private double _zoom = 1.0;
+    private bool _wheelHandlerAttached;
 
     public MainWindow()
     {
@@ -163,7 +165,7 @@ public sealed partial class MainWindow : Window
 
     private void GraphScrollViewer_PointerWheelChanged(
         object sender,
-        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(GraphScrollViewer);
         var wheelDelta = point.Properties.MouseWheelDelta;
@@ -203,6 +205,17 @@ public sealed partial class MainWindow : Window
 
     private void GraphScrollViewer_Loaded(object sender, RoutedEventArgs e)
     {
+        // Handle the wheel on the Canvas, before it bubbles to ScrollViewer's
+        // built-in wheel-scroll behavior. Include already-handled pointer events.
+        if (!_wheelHandlerAttached)
+        {
+            GraphCanvas.AddHandler(
+                UIElement.PointerWheelChangedEvent,
+                new PointerEventHandler(GraphScrollViewer_PointerWheelChanged),
+                true);
+            _wheelHandlerAttached = true;
+        }
+
         CenterGraph();
     }
 
