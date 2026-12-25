@@ -10,13 +10,17 @@ namespace ControlNodes;
 
 public sealed partial class MainWindow : Window
 {
-    private const double AppNodeWidth = 188;
-    private const double AppNodeHeight = 38;
+    private const double AppNodeWidth = 292;
+    private const double AppNodeHeight = 72;
 
     private readonly Random _layoutRandom = new();
 
     private IReadOnlyList<InstalledApplication> _applications =
         Array.Empty<InstalledApplication>();
+    private List<ScatterPosition> _positions = new();
+    private double _graphBaseSize = 900;
+    private double _spread = 280;
+    private double _zoom = 1.0;
 
     public MainWindow()
     {
@@ -37,6 +41,8 @@ public sealed partial class MainWindow : Window
         {
             // Each click performs a new registry and file-system scan.
             _applications = await Task.Run(SystemScanner.ScanInstalledApplications);
+            _positions = CreateScatterPositions(_applications.Count, out _spread);
+            _graphBaseSize = Math.Max(900, 2 * (_spread + AppNodeWidth / 2 + 110));
 
             DrawGraph();
 
@@ -49,6 +55,9 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             _applications = Array.Empty<InstalledApplication>();
+            _positions.Clear();
+            _spread = 280;
+            _graphBaseSize = 900;
             DrawGraph();
             ScanStatus.Text = $"Scan failed: {ex.Message}";
             LayerTwoLabel.Text = "LAYER 02  ·  INSTALLED APPS  ·  SCAN FAILED";
@@ -60,23 +69,29 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void DrawGraph()
+    private void DrawGraph(bool centerView = true)
     {
         GraphCanvas.Children.Clear();
 
-        var count = _applications.Count;
-        var positions = CreateScatterPositions(count, out var spread);
+        // Canvas layout size follows zoom so ScrollViewer knows the rendered extent.
+        GraphCanvas.Width = _graphBaseSize * _zoom;
+        GraphCanvas.Height = _graphBaseSize * _zoom;
+        GraphCanvas.RenderTransformOrigin = new Windows.Foundation.Point(0, 0);
+        GraphCanvas.RenderTransform = new ScaleTransform
+        {
+            ScaleX = _zoom,
+            ScaleY = _zoom,
+            CenterX = 0,
+            CenterY = 0
+        };
 
-        var canvasSize = Math.Max(900, 2 * (spread + AppNodeWidth + 90));
-        GraphCanvas.Width = canvasSize;
-        GraphCanvas.Height = canvasSize;
+        // Child coordinates stay in graph-space; the Canvas transform scales them together.
+        var centerX = _graphBaseSize / 2;
+        var centerY = _graphBaseSize / 2;
 
-        var centerX = canvasSize / 2;
-        var centerY = canvasSize / 2;
-
-        // Each faint spoke means "this app is installed on this system".
-        // There are deliberately no app-to-app connections or enclosing orbit.
-        foreach (var position in positions)
+        // A faint spoke only means "discovered on this system".
+        // There are no relationships drawn between application nodes.
+        foreach (var position in _positions)
         {
             GraphCanvas.Children.Add(new Line
             {
@@ -84,31 +99,34 @@ public sealed partial class MainWindow : Window
                 Y1 = centerY,
                 X2 = centerX + position.X,
                 Y2 = centerY + position.Y,
-                Stroke = new SolidColorBrush(Color.FromArgb(72, 71, 133, 163)),
+                Stroke = new SolidColorBrush(Color.FromArgb(95, 105, 117, 132)),
                 StrokeThickness = 1
             });
         }
 
-        for (var i = 0; i < count; i++)
+        for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
         {
             DrawApplicationNode(
                 _applications[i],
-                centerX + positions[i].X,
-                centerY + positions[i].Y);
+                centerX + _positions[i].X,
+                centerY + _positions[i].Y);
         }
 
         DrawSystemNode(centerX, centerY);
-        AppCountText.Text = $"{count} APPS";
+        AppCountText.Text = $"{_applications.Count} APPS";
 
-        CenterGraph();
+        if (centerView)
+            CenterGraph();
+        else
+            GraphScrollViewer.UpdateLayout();
     }
 
     private List<ScatterPosition> CreateScatterPositions(int count, out double spread)
     {
         var positions = new List<ScatterPosition>(count);
 
-        // A loose cloud of points, not a circle, ring, grid, or fixed orbit.
-        spread = Math.Max(280, 170 + Math.Sqrt(Math.Max(1, count)) * 47);
+        // A loose random cloud, with enough room for full wrapped labels.
+        spread = Math.Max(320, 210 + Math.Sqrt(Math.Max(1, count)) * 62);
 
         for (var i = 0; i < count; i++)
         {
@@ -116,21 +134,21 @@ public sealed partial class MainWindow : Window
 
             while (!placed)
             {
-                var attempts = Math.Max(500, count * 30);
+                var attempts = Math.Max(600, count * 40);
 
                 for (var attempt = 0; attempt < attempts; attempt++)
                 {
                     var x = (_layoutRandom.NextDouble() * 2 - 1) * spread;
                     var y = (_layoutRandom.NextDouble() * 2 - 1) * spread;
 
-                    // Leave a clear pocket around the central System node.
-                    if (Math.Abs(x) < 165 && Math.Abs(y) < 105)
+                    // Leave a clear pocket around the central System node and its labels.
+                    if (Math.Abs(x) < 205 && Math.Abs(y) < 145)
                         continue;
 
-                    // Keep labels/nodes separated so the random cloud remains readable.
+                    // Avoid collisions between the floating full-name labels.
                     var overlaps = positions.Any(existing =>
-                        Math.Abs(x - existing.X) < AppNodeWidth + 16 &&
-                        Math.Abs(y - existing.Y) < AppNodeHeight + 14);
+                        Math.Abs(x - existing.X) < AppNodeWidth + 22 &&
+                        Math.Abs(y - existing.Y) < AppNodeHeight + 20);
 
                     if (overlaps)
                         continue;
@@ -140,9 +158,9 @@ public sealed partial class MainWindow : Window
                     break;
                 }
 
-                // Increase the cloud only if there isn't room for another readable node.
+                // Increase the field only when the current area is genuinely crowded.
                 if (!placed)
-                    spread += 55;
+                    spread += 60;
             }
         }
 
@@ -150,6 +168,42 @@ public sealed partial class MainWindow : Window
     }
 
     private readonly record struct ScatterPosition(double X, double Y);
+
+    private void GraphScrollViewer_PointerWheelChanged(
+        object sender,
+        Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        var wheelDelta = e.GetCurrentPoint(GraphScrollViewer).Properties.MouseWheelDelta;
+        if (wheelDelta == 0)
+            return;
+
+        var pointer = e.GetCurrentPoint(GraphScrollViewer).Position;
+
+        // Preserve the graph point under the pointer while zooming.
+        var graphPointX = (GraphScrollViewer.HorizontalOffset + pointer.X) / _zoom;
+        var graphPointY = (GraphScrollViewer.VerticalOffset + pointer.Y) / _zoom;
+
+        var zoomFactor = wheelDelta > 0 ? 1.12 : 1 / 1.12;
+        var newZoom = Math.Clamp(_zoom * zoomFactor, 0.45, 2.4);
+
+        if (Math.Abs(newZoom - _zoom) > 0.0001)
+        {
+            _zoom = newZoom;
+            DrawGraph(centerView: false);
+
+            GraphScrollViewer.UpdateLayout();
+
+            var newHorizontalOffset = Math.Max(0, graphPointX * _zoom - pointer.X);
+            var newVerticalOffset = Math.Max(0, graphPointY * _zoom - pointer.Y);
+            GraphScrollViewer.ChangeView(
+                newHorizontalOffset,
+                newVerticalOffset,
+                null,
+                true);
+        }
+
+        e.Handled = true;
+    }
 
     private void GraphScrollViewer_Loaded(object sender, RoutedEventArgs e)
     {
@@ -180,20 +234,20 @@ public sealed partial class MainWindow : Window
 
         details.Children.Add(new TextBlock
         {
-            Text = "LAYER 01  /  ROOT",
+            Text = "01  /  ROOT NODE",
             FontSize = 9,
             FontWeight = FontWeights.Bold,
-            CharacterSpacing = 110,
-            Foreground = Brush(143, 190, 224),
+            CharacterSpacing = 120,
+            Foreground = Brush(180, 161, 125),
             HorizontalAlignment = HorizontalAlignment.Center
         });
 
         details.Children.Add(new TextBlock
         {
             Text = "SYSTEM",
-            FontSize = 23,
+            FontSize = 22,
             FontWeight = FontWeights.Bold,
-            Foreground = Brush(237, 245, 255),
+            Foreground = Brush(235, 231, 221),
             HorizontalAlignment = HorizontalAlignment.Center
         });
 
@@ -202,92 +256,100 @@ public sealed partial class MainWindow : Window
             Text = Environment.MachineName,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = Brush(185, 243, 107),
+            Foreground = Brush(222, 190, 132),
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+
+        details.Children.Add(new TextBlock
+        {
+            Text = $"USER  /  {Environment.UserName}",
+            FontSize = 10,
+            Foreground = Brush(166, 178, 191),
             HorizontalAlignment = HorizontalAlignment.Center
         });
 
         var node = new Border
         {
-            Width = 220,
-            Height = 116,
-            Background = Brush(17, 35, 54),
-            BorderBrush = Brush(75, 151, 196),
+            Width = 252,
+            Height = 138,
+            Background = Brush(25, 29, 36),
+            BorderBrush = Brush(139, 119, 86),
             BorderThickness = new Thickness(1.5),
-            CornerRadius = new CornerRadius(16),
+            CornerRadius = new CornerRadius(12),
             Child = details
         };
 
-        Canvas.SetLeft(node, centerX - 110);
-        Canvas.SetTop(node, centerY - 58);
+        Canvas.SetLeft(node, centerX - 126);
+        Canvas.SetTop(node, centerY - 69);
         GraphCanvas.Children.Add(node);
     }
 
     private void DrawApplicationNode(InstalledApplication application, double centerX, double centerY)
     {
-        // Small luminous point plus a floating label: more like a star map than a card grid.
+        // Luminous point with a floating text label; no application card.
         var halo = new Ellipse
         {
-            Width = 25,
-            Height = 25,
-            Fill = new SolidColorBrush(Color.FromArgb(24, 103, 194, 255)),
-            Stroke = new SolidColorBrush(Color.FromArgb(90, 103, 194, 255)),
+            Width = 24,
+            Height = 24,
+            Fill = new SolidColorBrush(Color.FromArgb(20, 214, 183, 122)),
+            Stroke = new SolidColorBrush(Color.FromArgb(95, 214, 183, 122)),
             StrokeThickness = 1
         };
-        Canvas.SetLeft(halo, centerX - 12.5);
-        Canvas.SetTop(halo, centerY - 12.5);
+        Canvas.SetLeft(halo, centerX - 12);
+        Canvas.SetTop(halo, centerY - 12);
         GraphCanvas.Children.Add(halo);
 
         var star = new Ellipse
         {
-            Width = 9,
-            Height = 9,
-            Fill = Brush(165, 218, 255),
-            Stroke = Brush(225, 243, 255),
+            Width = 8,
+            Height = 8,
+            Fill = Brush(224, 192, 137),
+            Stroke = Brush(244, 227, 194),
             StrokeThickness = 1
         };
-        Canvas.SetLeft(star, centerX - 4.5);
-        Canvas.SetTop(star, centerY - 4.5);
+        Canvas.SetLeft(star, centerX - 4);
+        Canvas.SetTop(star, centerY - 4);
         GraphCanvas.Children.Add(star);
 
         var details = new StackPanel
         {
-            Spacing = 1
+            Spacing = 2
         };
 
         details.Children.Add(new TextBlock
         {
             Text = application.DisplayName,
-            FontSize = 12,
+            Width = AppNodeWidth - 16,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
-            Foreground = Brush(232, 241, 252),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.NoWrap
+            Foreground = Brush(229, 228, 222),
+            TextWrapping = TextWrapping.Wrap
         });
 
-        details.Children.Add(new TextBlock
+        if (!string.IsNullOrWhiteSpace(application.Publisher))
         {
-            Text = string.IsNullOrWhiteSpace(application.Publisher)
-                ? "INSTALLED APP"
-                : application.Publisher,
-            FontSize = 9,
-            Foreground = Brush(132, 157, 181),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.NoWrap
-        });
+            details.Children.Add(new TextBlock
+            {
+                Text = application.Publisher,
+                Width = AppNodeWidth - 16,
+                FontSize = 9,
+                Foreground = Brush(143, 153, 165),
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
 
         var label = new Border
         {
-            Width = 164,
-            Height = AppNodeHeight,
-            Background = new SolidColorBrush(Color.FromArgb(145, 8, 17, 29)),
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(5, 2, 5, 2),
+            Width = AppNodeWidth,
+            Background = new SolidColorBrush(Color.FromArgb(178, 14, 18, 24)),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(7, 5, 7, 5),
             Child = details
         };
 
         ToolTipService.SetToolTip(label, application.ExecutablePath);
-        Canvas.SetLeft(label, centerX + 16);
-        Canvas.SetTop(label, centerY - AppNodeHeight / 2);
+        Canvas.SetLeft(label, centerX - AppNodeWidth / 2);
+        Canvas.SetTop(label, centerY + 12);
         GraphCanvas.Children.Add(label);
     }
 
