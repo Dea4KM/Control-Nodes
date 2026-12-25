@@ -35,8 +35,8 @@ internal static class SystemScanner
         var applicationsByIdentity = new Dictionary<string, InstalledApplication>(
             StringComparer.OrdinalIgnoreCase);
         var startMenuTargets = BuildStartMenuTargetIndex();
-        var visibleEntries = 0;
-        var unresolvedTargets = 0;
+        var visibleEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unresolvedTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // These are the registry locations used by Programs and Features.
         // They are read from Windows each time the user presses Scan.
@@ -47,15 +47,15 @@ internal static class SystemScanner
                 view,
                 startMenuTargets,
                 applicationsByIdentity,
-                ref visibleEntries,
-                ref unresolvedTargets);
+                visibleEntries,
+                unresolvedTargets);
         }
 
         var applications = applicationsByIdentity.Values
             .OrderBy(application => application.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
 
-        return new ApplicationScanResult(applications, visibleEntries, unresolvedTargets);
+        return new ApplicationScanResult(applications, visibleEntries.Count, unresolvedTargets.Count);
     }
 
     private static void ScanRegistryLocation(
@@ -63,8 +63,8 @@ internal static class SystemScanner
         RegistryView view,
         IReadOnlyDictionary<string, string> startMenuTargets,
         IDictionary<string, InstalledApplication> results,
-        ref int visibleEntries,
-        ref int unresolvedTargets)
+        ISet<string> visibleEntries,
+        ISet<string> unresolvedTargets)
     {
         try
         {
@@ -101,10 +101,10 @@ internal static class SystemScanner
                         continue;
                     }
 
-                    visibleEntries++;
-
                     var publisher = Convert.ToString(appKey.GetValue("Publisher"))?.Trim();
                     var version = Convert.ToString(appKey.GetValue("DisplayVersion"))?.Trim();
+                    var identity = CreateEntryIdentity(displayName, publisher);
+                    visibleEntries.Add(identity);
 
                     var executablePath = ResolveDisplayIcon(
                         Convert.ToString(appKey.GetValue("DisplayIcon")));
@@ -119,11 +119,10 @@ internal static class SystemScanner
                     // Keep the entry visible only when a real launchable executable is found.
                     if (executablePath is null)
                     {
-                        unresolvedTargets++;
+                        unresolvedTargets.Add(identity);
                         continue;
                     }
 
-                    var identity = CreateEntryIdentity(displayName, publisher);
                     results.TryAdd(
                         identity,
                         new InstalledApplication(displayName, publisher, version, executablePath));
