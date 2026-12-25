@@ -176,7 +176,7 @@ public sealed partial class MainWindow : Window
                 Label("LIVE INVENTORY + DEMO GRAPH", 9, "#C7F36B", true)
             }
         });
-        notice.Children.Add(Label("All records are fictional demo data. Nothing is being scanned or monitored.", 10, "#91A09D"));
+        notice.Children.Add(Label("Installed applications are read from Windows registry. The graph and activity timeline remain illustrative.", 10, "#91A09D"));
         var noticePanel = Panel(notice, 12, "#151F22", "#263632", 12);
         Grid.SetRow(noticePanel, 4);
         railGrid.Children.Add(noticePanel);
@@ -192,7 +192,7 @@ public sealed partial class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var headerInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 4 };
         headerInfo.Children.Add(Label("CONTROL NODES  /  LOCAL WORKSPACE", 9, "#71817F"));
-        _statusText = Label("Interactive sandbox · sample dataset", 11, "#A1AEAA");
+        _statusText = Label("Read-only Windows application inventory", 11, "#A1AEAA");
         headerInfo.Children.Add(_statusText);
         header.Children.Add(headerInfo);
 
@@ -371,7 +371,7 @@ public sealed partial class MainWindow : Window
         lower.Children.Add(activityPanel);
         page.Children.Add(lower);
 
-        page.Children.Add(Label("SANDBOX NOTE  ·  ALL COUNTS, PATHS AND RELATIONSHIPS ARE ILLUSTRATIVE. NO LIVE SYSTEM DATA IS READ.", 9, "#64736E"));
+        page.Children.Add(Label("INVENTORY: READ-ONLY WINDOWS UNINSTALL REGISTRY. GRAPH AND ACTIVITY: FICTIONAL DEMO DATA.", 9, "#64736E"));
         return ScrollPage(page);
     }
 
@@ -449,7 +449,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(inspectorPanel, 1);
         split.Children.Add(inspectorPanel);
         page.Children.Add(split);
-        page.Children.Add(Label("Demo records are fictional and are not read from the Windows uninstall registry.", 9, "#64736E"));
+        page.Children.Add(Label("Coverage: traditional desktop apps registered for uninstall. Microsoft Store/MSIX apps, portable apps and entries without an uninstall registration may not appear.", 9, "#64736E"));
 
         RefreshAppList();
         return ScrollPage(page);
