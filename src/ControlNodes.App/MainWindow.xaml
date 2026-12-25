@@ -1,0 +1,217 @@
+<Window
+    x:Class="ControlNodes.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Control Nodes — Relationship Test">
+    <Grid Background="#080D18">
+        <Grid Margin="36,28,36,26" RowSpacing="24">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="5" VerticalAlignment="Center">
+                    <TextBlock
+                        Text="CONTROL NODES  /  LIVE DISCOVERY TEST"
+                        FontSize="10"
+                        FontWeight="SemiBold"
+                        CharacterSpacing="170"
+                        Foreground="#8194AD" />
+                    <TextBlock
+                        Text="Roblox  ↔  NVIDIA"
+                        FontSize="30"
+                        FontWeight="Bold"
+                        Foreground="#EDF5FF" />
+                </StackPanel>
+                <Button
+                    x:Name="ScanButton"
+                    Grid.Column="1"
+                    Content="SCAN SYSTEM"
+                    Click="ScanButton_Click"
+                    Height="46"
+                    MinWidth="150"
+                    Padding="20,0"
+                    Background="#B9F36B"
+                    Foreground="#101A16"
+                    BorderThickness="0"
+                    FontSize="12"
+                    FontWeight="Bold"
+                    VerticalAlignment="Center" />
+            </Grid>
+
+            <Grid
+                Grid.Row="1"
+                ColumnDefinitions="*,170,*"
+                ColumnSpacing="0"
+                VerticalAlignment="Center">
+                <Border
+                    Grid.Column="0"
+                    Padding="22"
+                    Background="#101D2D"
+                    BorderBrush="#28648A"
+                    BorderThickness="1.5"
+                    CornerRadius="18"
+                    MinHeight="230">
+                    <StackPanel Spacing="12">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Border
+                                Width="38"
+                                Height="38"
+                                Background="#173B55"
+                                CornerRadius="10">
+                                <TextBlock
+                                    Text="R"
+                                    FontSize="22"
+                                    FontWeight="Bold"
+                                    Foreground="#71C9FF"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                <TextBlock
+                                    Text="APPLICATION"
+                                    FontSize="9"
+                                    FontWeight="Bold"
+                                    CharacterSpacing="130"
+                                    Foreground="#8194AD" />
+                                <TextBlock
+                                    Text="Roblox Player"
+                                    FontSize="20"
+                                    FontWeight="SemiBold"
+                                    Foreground="#EDF5FF" />
+                            </StackPanel>
+                        </StackPanel>
+                        <TextBlock
+                            x:Name="RobloxStatus"
+                            Text="NOT SCANNED"
+                            FontSize="10"
+                            FontWeight="Bold"
+                            CharacterSpacing="120"
+                            Foreground="#AABAD0" />
+                        <TextBlock
+                            x:Name="RobloxDetails"
+                            Text="Scan to find the Roblox Player executable and version."
+                            FontSize="13"
+                            Foreground="#D3DFED"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            x:Name="RobloxLocation"
+                            Text="Location: —"
+                            FontSize="10"
+                            Foreground="#8194AD"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <StackPanel
+                    Grid.Column="1"
+                    Spacing="10"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center">
+                    <Border
+                        Width="144"
+                        Height="2"
+                        Background="#78CFA9"
+                        VerticalAlignment="Center" />
+                    <Border
+                        Padding="9,7"
+                        Background="#18362F"
+                        BorderBrush="#326B58"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                        <TextBlock
+                            Text="TEST RELATIONSHIP"
+                            FontSize="9"
+                            FontWeight="Bold"
+                            CharacterSpacing="70"
+                            Foreground="#A6F0CC"
+                            TextAlignment="Center" />
+                    </Border>
+                    <TextBlock
+                        Text="SIMULATED DEPENDENCY"
+                        FontSize="8"
+                        FontWeight="SemiBold"
+                        CharacterSpacing="35"
+                        Foreground="#8FA89F"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+
+                <Border
+                    Grid.Column="2"
+                    Padding="22"
+                    Background="#10251F"
+                    BorderBrush="#2B8667"
+                    BorderThickness="1.5"
+                    CornerRadius="18"
+                    MinHeight="230">
+                    <StackPanel Spacing="12">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Border
+                                Width="38"
+                                Height="38"
+                                Background="#194B3A"
+                                CornerRadius="10">
+                                <TextBlock
+                                    Text="N"
+                                    FontSize="22"
+                                    FontWeight="Bold"
+                                    Foreground="#86E9BC"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel VerticalAlignment="Center" Spacing="2">
+                                <TextBlock
+                                    Text="DISPLAY DRIVER"
+                                    FontSize="9"
+                                    FontWeight="Bold"
+                                    CharacterSpacing="130"
+                                    Foreground="#88A99C" />
+                                <TextBlock
+                                    Text="NVIDIA Graphics Driver"
+                                    FontSize="19"
+                                    FontWeight="SemiBold"
+                                    Foreground="#EDF5FF" />
+                            </StackPanel>
+                        </StackPanel>
+                        <TextBlock
+                            x:Name="NvidiaStatus"
+                            Text="NOT SCANNED"
+                            FontSize="10"
+                            FontWeight="Bold"
+                            CharacterSpacing="120"
+                            Foreground="#AABAD0" />
+                        <TextBlock
+                            x:Name="NvidiaDetails"
+                            Text="Scan to read the installed NVIDIA display driver information."
+                            FontSize="13"
+                            Foreground="#D3DFED"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            x:Name="NvidiaLocation"
+                            Text="Location: —"
+                            FontSize="10"
+                            Foreground="#88A99C"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <StackPanel Grid.Row="2" Spacing="7">
+                <TextBlock
+                    x:Name="ScanStatus"
+                    Text="No scan has been performed. Press SCAN SYSTEM to read this PC."
+                    FontSize="11"
+                    Foreground="#AABAD0"
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Text="The connection is deliberately simulated for this test; it is not a discovered Roblox dependency. Scan results are read live and are not saved."
+                    FontSize="10"
+                    Foreground="#71839B"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>
