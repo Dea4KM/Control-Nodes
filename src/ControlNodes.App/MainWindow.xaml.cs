@@ -86,12 +86,18 @@ public sealed partial class MainWindow : Window
                 saveWarning = $" Layout could not be saved: {saveException.Message}";
             }
 
+            var unresolvedSummary = scanResult.UnresolvedLaunchTargets == 0
+                ? " All visible entries were matched."
+                : $" Could not resolve a launch target for: " +
+                  string.Join(", ", scanResult.UnresolvedDisplayNames.Take(4)) +
+                  (scanResult.UnresolvedLaunchTargets > 4
+                      ? $" (+{scanResult.UnresolvedLaunchTargets - 4} more)."
+                      : ".");
+
             var scanMessage =
                 $"Control Panel entries: {scanResult.VisibleControlPanelEntries}. " +
-                $"Launchable apps: {_applications.Count}. " +
-                (scanResult.UnresolvedLaunchTargets == 0
-                    ? "All visible entries were matched."
-                    : $"{scanResult.UnresolvedLaunchTargets} entry/entries had no resolved executable or Start Menu shortcut.") +
+                $"Launchable apps: {_applications.Count}." +
+                unresolvedSummary +
                 (newNodeCount == 0
                     ? " Saved node positions were kept."
                     : $" Added {newNodeCount} new node(s); existing nodes stayed in place.");
