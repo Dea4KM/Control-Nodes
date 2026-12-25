@@ -492,6 +492,61 @@ public sealed partial class MainWindow : Window
         return Math.Max(85, 800 - (_level - 1) * 65);
     }
 
+    private void SetState(GameState state)
+    {
+        _state = state;
+
+        StateLabel.Text = state switch
+        {
+            GameState.Ready => "READY",
+            GameState.Playing => "IN GAME",
+            GameState.Paused => "PAUSED",
+            GameState.GameOver => "GAME OVER",
+            _ => "READY"
+        };
+
+        OverlayEyebrow.Text = state switch
+        {
+            GameState.Ready => "ARCADE 02  /  READY",
+            GameState.Paused => "SESSION PAUSED",
+            GameState.GameOver => "RUN ENDED",
+            _ => string.Empty
+        };
+
+        OverlayTitle.Text = state switch
+        {
+            GameState.Ready => "READY TO STACK?",
+            GameState.Paused => "PAUSED",
+            GameState.GameOver => "GAME OVER",
+            _ => string.Empty
+        };
+
+        OverlayMessage.Text = state switch
+        {
+            GameState.Ready => "Fit the falling pieces together. Clear lines to score and level up.",
+            GameState.Paused => $"Score: {_score:000000}  ·  Lines: {_lines}. Resume when you're ready.",
+            GameState.GameOver => $"Final score: {_score:000000}. Press R or choose Play Again to start a new run.",
+            _ => string.Empty
+        };
+
+        Overlay.Visibility = state == GameState.Playing
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        PlayButton.Content = state switch
+        {
+            GameState.Ready => "START GAME",
+            GameState.Paused => "RESUME",
+            GameState.GameOver => "PLAY AGAIN",
+            _ => "RUNNING"
+        };
+        PlayButton.IsEnabled = state != GameState.Playing;
+
+        PauseButton.Content = "PAUSE";
+        PauseButton.IsEnabled = state == GameState.Playing;
+        RestartButton.IsEnabled = state != GameState.Ready;
+    }
+
     private void UpdateStats()
     {
         ScoreText.Text = _score.ToString("000000");
