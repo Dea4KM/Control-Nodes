@@ -221,7 +221,7 @@ public sealed partial class MainWindow : Window
         {
             Width = 260,
             Height = 36,
-            PlaceholderText = "Search apps and components…",
+            PlaceholderText = "Search apps…  Ctrl+K",
             Background = Brush("#121B20"),
             Foreground = Brush("#EAF0EA"),
             BorderBrush = Brush("#2B3B40"),
@@ -230,6 +230,29 @@ public sealed partial class MainWindow : Window
             VerticalContentAlignment = VerticalAlignment.Center
         };
         _globalSearch.KeyDown += GlobalSearch_KeyDown;
+        _globalSearch.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Escape)
+            {
+                _globalSearch.Text = "";
+                _appQuery = "";
+                e.Handled = true;
+            }
+        };
+
+        var focusSearchShortcut = new KeyboardAccelerator
+        {
+            Key = VirtualKey.K,
+            Modifiers = VirtualKeyModifiers.Control
+        };
+        focusSearchShortcut.Invoked += (_, e) =>
+        {
+            _globalSearch.Focus(FocusState.Programmatic);
+            _globalSearch.SelectAll();
+            e.Handled = true;
+        };
+        RootGrid.KeyboardAccelerators.Add(focusSearchShortcut);
+
         searchRow.Children.Add(_globalSearch);
         searchRow.Children.Add(ActionButton("Demo event", AddSampleEvent, false));
         Grid.SetColumn(searchRow, 1);
