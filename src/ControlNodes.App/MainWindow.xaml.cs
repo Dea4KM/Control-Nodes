@@ -679,7 +679,8 @@ public sealed partial class MainWindow : Window
         _graphLines.Clear();
 
         _graphCanvas.Width = 1120 * _graphZoom;
-        _graphCanvas.Height = 920 * _graphZoom;
+        var graphBottom = _nodes.Count == 0 ? 920 : _nodes.Max(node => node.Y) + 150;
+        _graphCanvas.Height = Math.Max(920, graphBottom) * _graphZoom;
 
         var visibleLinks = _links.Where(link =>
         {
@@ -911,12 +912,18 @@ public sealed partial class MainWindow : Window
             ["vscode"] = new Point(765, 625)
         };
 
+        var extraNodeIndex = 0;
         foreach (var node in _nodes)
         {
             if (positions.TryGetValue(node.Id, out var point))
             {
                 node.X = point.X;
                 node.Y = point.Y;
+            }
+            else if (node.Id.StartsWith("northstar-", StringComparison.Ordinal))
+            {
+                node.X = 52;
+                node.Y = 685 + (extraNodeIndex++ * 112);
             }
         }
 
@@ -1037,6 +1044,11 @@ public sealed partial class MainWindow : Window
         _apps.Add(app);
         _nodes.Add(new GraphNode(id, name, "Application", "New demo application", 52, 685 + (_simulatedInstallCount - 1) * 112, "#C7F36B"));
         _links.Add(new GraphLink(id, "vcredist", "Example runtime link"));
+        _selectedAppId = id;
+        _selectedGraphNodeId = id;
+        _appQuery = "";
+        if (_globalSearch != null)
+            _globalSearch.Text = "";
         _activity.Insert(0, new ActivityEntry(DateTime.Now, "Install", name + " installed (simulated)", "A demo record was added to the in-memory catalogue and graph."));
         SetStatus("Simulated install added · " + name);
 
