@@ -2,18 +2,20 @@
 
 A small C# / WinUI 3 prototype of the first two graph layers.
 
-- **Layer 01 — System:** one permanent center node showing the current Windows computer name.
+- **Layer 01 — System:** one permanent center node showing the current Windows computer name and current Windows username.
 - **Layer 02 — Installed Apps:** applications discovered from Windows Programs and Features uninstall registry entries, with an existing executable path.
 
 ## Graph display
 
-Installed applications appear as small star-like points scattered irregularly around the System node. Each point has a floating name label. There is no orbit, circle, grid, or app-to-app connection.
+Installed applications appear as small star-like points scattered irregularly around the System node. Full application names wrap onto additional lines instead of being shortened with ellipses. There is no orbit, circle, grid, or app-to-app connection.
 
 A faint line from an application point to the System node means only that the application was discovered as installed on this PC. It does not mean that applications depend on each other.
 
+Use the mouse wheel over the graph to zoom in and out. The graph keeps the point under the pointer anchored while zooming. Scrollbar sliders are hidden.
+
 ## Discovery
 
-Press **Scan System** to read the current registry entries and validate executable paths. The scanner checks the 64-bit and 32-bit uninstall entries for both the machine and current user. Only entries with a real, existing `.exe` path in their `DisplayIcon` value are included.
+Press **Rescan** to read the current registry entries and validate executable paths. The scanner checks the 64-bit and 32-bit uninstall entries for both the machine and current user. Only entries with a real, existing `.exe` path in their `DisplayIcon` value are included.
 
 - No sample or preloaded application list.
 - No scan results saved to disk.
@@ -27,6 +29,6 @@ This is the classic Control Panel / Programs and Features inventory. Some items 
 
 1. Open `ControlNodes.sln` in Visual Studio.
 2. Select the **Unpackaged** launch profile.
-3. Press **F5**, then click **Scan System**.
+3. Press **F5**, then click **Rescan**.
 
 Requirements: Windows 10 version 19041 or newer, .NET 10 SDK, and the Visual Studio WinUI application development workload.
