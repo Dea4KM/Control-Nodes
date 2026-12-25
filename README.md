@@ -1,19 +1,19 @@
-# Control Nodes — WinUI 3 visual concept
+# Control Nodes — interactive WinUI 3 sandbox
 
-This repository currently contains a small **native Windows desktop UI concept** built with C# and WinUI 3.
+A native Windows desktop prototype built with C# and WinUI 3. This iteration is an interactive product sandbox: it demonstrates how the workspace, application inventory, relationship explorer and activity timeline could feel before connecting real Windows data sources.
 
-The purpose of this first demo is to establish a visual direction before implementing any real system inventory or monitoring features.
+## Current experience
 
-## What is included
+- **Overview:** live demo metrics, quick navigation, a simulated scan action and a simulated installation action.
+- **Applications:** searchable and filterable sample inventory with a detail inspector.
+- **Relationships:** draggable nodes, selectable components, relationship filters, zoom control and reset layout.
+- **Activity:** category-filtered timeline with generated sample events.
+- **Global search:** enter a term in the top search box and press Enter to search the application catalogue.
+- **Demo event:** add an in-memory sample event from the header.
 
-- A dark, restrained desktop interface with a left navigation rail.
-- An overview page with sample metric cards.
-- An illustrative relationship map.
-- A component inspector panel.
-- A sample activity timeline.
-- Small navigation and refresh interactions.
+## Important data notice
 
-**All displayed names, counts, relationships, and events are fictional sample data. The demo does not scan or monitor the computer.**
+All application names, publishers, versions, file locations, counts, graph edges and activity entries are illustrative sample data. The app does **not** scan the computer, read the Windows registry, inspect files, monitor processes or collect telemetry. Simulated actions change only the in-memory demo state and are reset when the app closes.
 
 ## Technology
 
@@ -21,26 +21,21 @@ The purpose of this first demo is to establish a visual direction before impleme
 - .NET 10
 - WinUI 3
 - Windows App SDK 2.7.2
-- Windows 10 version 2004 (build 19041) or later
+- Windows x64
 
 ## Run locally
 
-Open `ControlNodes.sln` in Visual Studio 2026 with the **WinUI application development** workload installed, then select the x64 configuration.
+Open `ControlNodes.sln` in Visual Studio 2026 with the **WinUI application development** workload and .NET 10 SDK installed. Select the x64 configuration and press **F5**.
 
-Or build from a Windows developer terminal with the .NET 10 SDK:
+Or use a Windows developer terminal:
 
 ```powershell
-dotnet restore .\src\ControlNodes.App\ControlNodes.App.csproj
-dotnet build .\src\ControlNodes.App\ControlNodes.App.csproj -c Debug
+dotnet restore .\src\ControlNodes.App\ControlNodes.App.csproj --runtime win-x64
 dotnet run --project .\src\ControlNodes.App\ControlNodes.App.csproj
 ```
 
-This is an unpackaged development build. The project is configured for x64. The Windows App SDK is included self-contained for local execution.
-
-## Design direction
-
-The interface uses a dark graphite foundation, muted green-gray surfaces, fine borders, and a restrained lime accent. The intention is to feel like a precise desktop instrument rather than a web dashboard or a game launcher.
+The GitHub Actions workflow builds and publishes a self-contained Windows x64 preview artifact.
 
 ## Status
 
-Visual concept only. No real inventory engine, dependency analysis, persistence, or filesystem monitoring has been implemented yet.
+Interactive UI prototype. Real inventory collection, dependency verification, persistence, installation monitoring and production packaging are not implemented yet.
