@@ -18,7 +18,7 @@ public sealed partial class MainWindow : Window
     private IReadOnlyList<InstalledApplication> _applications =
         Array.Empty<InstalledApplication>();
     private List<ScatterPosition> _positions = new();
-    private double _graphBaseSize = 900;
+    private double _graphBaseSize = 2400;
     private double _spread = 280;
     private double _zoom = 1.0;
 
@@ -42,7 +42,7 @@ public sealed partial class MainWindow : Window
             // Each click performs a new registry and file-system scan.
             _applications = await Task.Run(SystemScanner.ScanInstalledApplications);
             _positions = CreateScatterPositions(_applications.Count, out _spread);
-            _graphBaseSize = Math.Max(900, 2 * (_spread + AppNodeWidth / 2 + 110));
+            _graphBaseSize = Math.Max(2400, 2 * (_spread + AppNodeWidth / 2 + 110));
 
             DrawGraph();
 
@@ -57,7 +57,7 @@ public sealed partial class MainWindow : Window
             _applications = Array.Empty<InstalledApplication>();
             _positions.Clear();
             _spread = 280;
-            _graphBaseSize = 900;
+            _graphBaseSize = 2400;
             DrawGraph();
             ScanStatus.Text = $"Scan failed: {ex.Message}";
             LayerTwoLabel.Text = "LAYER 02  ·  INSTALLED APPS  ·  SCAN FAILED";
@@ -73,21 +73,13 @@ public sealed partial class MainWindow : Window
     {
         GraphCanvas.Children.Clear();
 
-        // Canvas layout size follows zoom so ScrollViewer knows the rendered extent.
+        // The Canvas is laid out at its actual rendered size. We scale every
+        // coordinate and element below instead of combining Width and RenderTransform.
         GraphCanvas.Width = _graphBaseSize * _zoom;
         GraphCanvas.Height = _graphBaseSize * _zoom;
-        GraphCanvas.RenderTransformOrigin = new Windows.Foundation.Point(0, 0);
-        GraphCanvas.RenderTransform = new ScaleTransform
-        {
-            ScaleX = _zoom,
-            ScaleY = _zoom,
-            CenterX = 0,
-            CenterY = 0
-        };
 
-        // Child coordinates stay in graph-space; the Canvas transform scales them together.
-        var centerX = _graphBaseSize / 2;
-        var centerY = _graphBaseSize / 2;
+        var centerX = (_graphBaseSize / 2) * _zoom;
+        var centerY = (_graphBaseSize / 2) * _zoom;
 
         // A faint spoke only means "discovered on this system".
         // There are no relationships drawn between application nodes.
@@ -97,10 +89,10 @@ public sealed partial class MainWindow : Window
             {
                 X1 = centerX,
                 Y1 = centerY,
-                X2 = centerX + position.X,
-                Y2 = centerY + position.Y,
+                X2 = centerX + position.X * _zoom,
+                Y2 = centerY + position.Y * _zoom,
                 Stroke = new SolidColorBrush(Color.FromArgb(95, 105, 117, 132)),
-                StrokeThickness = 1
+                StrokeThickness = Math.Max(0.6, _zoom)
             });
         }
 
@@ -108,8 +100,8 @@ public sealed partial class MainWindow : Window
         {
             DrawApplicationNode(
                 _applications[i],
-                centerX + _positions[i].X,
-                centerY + _positions[i].Y);
+                centerX + _positions[i].X * _zoom,
+                centerY + _positions[i].Y * _zoom);
         }
 
         DrawSystemNode(centerX, centerY);
@@ -173,33 +165,37 @@ public sealed partial class MainWindow : Window
         object sender,
         Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        var wheelDelta = e.GetCurrentPoint(GraphScrollViewer).Properties.MouseWheelDelta;
+        var point = e.GetCurrentPoint(GraphScrollViewer);
+        var wheelDelta = point.Properties.MouseWheelDelta;
         if (wheelDelta == 0)
             return;
 
-        var pointer = e.GetCurrentPoint(GraphScrollViewer).Position;
+        var pointer = point.Position;
 
-        // Preserve the graph point under the pointer while zooming.
+        // Convert the mouse position to unscaled graph coordinates first.
         var graphPointX = (GraphScrollViewer.HorizontalOffset + pointer.X) / _zoom;
         var graphPointY = (GraphScrollViewer.VerticalOffset + pointer.Y) / _zoom;
 
-        var zoomFactor = wheelDelta > 0 ? 1.12 : 1 / 1.12;
-        var newZoom = Math.Clamp(_zoom * zoomFactor, 0.45, 2.4);
+        // Smooth, bounded wheel steps. One notch changes the scale by about 10%.
+        var zoomFactor = Math.Pow(1.10, wheelDelta / 120.0);
+        var newZoom = Math.Clamp(_zoom * zoomFactor, 0.5, 2.2);
 
         if (Math.Abs(newZoom - _zoom) > 0.0001)
         {
             _zoom = newZoom;
             DrawGraph(centerView: false);
 
+            // The Canvas dimensions now match the scaled drawing, so ScrollViewer
+            // has a single, consistent extent to calculate offsets against.
             GraphScrollViewer.UpdateLayout();
 
-            var newHorizontalOffset = Math.Max(0, graphPointX * _zoom - pointer.X);
-            var newVerticalOffset = Math.Max(0, graphPointY * _zoom - pointer.Y);
-            GraphScrollViewer.ChangeView(
-                newHorizontalOffset,
-                newVerticalOffset,
-                null,
-                true);
+            var requestedHorizontal = graphPointX * _zoom - pointer.X;
+            var requestedVertical = graphPointY * _zoom - pointer.Y;
+
+            var horizontal = Math.Clamp(requestedHorizontal, 0, GraphScrollViewer.ScrollableWidth);
+            var vertical = Math.Clamp(requestedVertical, 0, GraphScrollViewer.ScrollableHeight);
+
+            GraphScrollViewer.ChangeView(horizontal, vertical, null, true);
         }
 
         e.Handled = true;
@@ -217,17 +213,25 @@ public sealed partial class MainWindow : Window
         var centerX = GraphCanvas.Width / 2;
         var centerY = GraphCanvas.Height / 2;
 
-        var horizontalOffset = Math.Max(0, centerX - GraphScrollViewer.ViewportWidth / 2);
-        var verticalOffset = Math.Max(0, centerY - GraphScrollViewer.ViewportHeight / 2);
+        var horizontalOffset = Math.Clamp(
+            centerX - GraphScrollViewer.ViewportWidth / 2,
+            0,
+            GraphScrollViewer.ScrollableWidth);
+        var verticalOffset = Math.Clamp(
+            centerY - GraphScrollViewer.ViewportHeight / 2,
+            0,
+            GraphScrollViewer.ScrollableHeight);
 
         GraphScrollViewer.ChangeView(horizontalOffset, verticalOffset, null, true);
     }
 
     private void DrawSystemNode(double centerX, double centerY)
     {
+        double S(double value) => value * _zoom;
+
         var details = new StackPanel
         {
-            Spacing = 5,
+            Spacing = S(5),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -235,7 +239,7 @@ public sealed partial class MainWindow : Window
         details.Children.Add(new TextBlock
         {
             Text = "01  /  ROOT NODE",
-            FontSize = 9,
+            FontSize = S(9),
             FontWeight = FontWeights.Bold,
             CharacterSpacing = 120,
             Foreground = Brush(180, 161, 125),
@@ -245,7 +249,7 @@ public sealed partial class MainWindow : Window
         details.Children.Add(new TextBlock
         {
             Text = "SYSTEM",
-            FontSize = 22,
+            FontSize = S(22),
             FontWeight = FontWeights.Bold,
             Foreground = Brush(235, 231, 221),
             HorizontalAlignment = HorizontalAlignment.Center
@@ -254,7 +258,7 @@ public sealed partial class MainWindow : Window
         details.Children.Add(new TextBlock
         {
             Text = Environment.MachineName,
-            FontSize = 12,
+            FontSize = S(12),
             FontWeight = FontWeights.SemiBold,
             Foreground = Brush(222, 190, 132),
             HorizontalAlignment = HorizontalAlignment.Center
@@ -263,64 +267,66 @@ public sealed partial class MainWindow : Window
         details.Children.Add(new TextBlock
         {
             Text = $"USER  /  {Environment.UserName}",
-            FontSize = 10,
+            FontSize = S(10),
             Foreground = Brush(166, 178, 191),
             HorizontalAlignment = HorizontalAlignment.Center
         });
 
         var node = new Border
         {
-            Width = 252,
-            Height = 138,
+            Width = S(252),
+            Height = S(138),
             Background = Brush(25, 29, 36),
             BorderBrush = Brush(139, 119, 86),
-            BorderThickness = new Thickness(1.5),
-            CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(S(1.5)),
+            CornerRadius = new CornerRadius(S(12)),
             Child = details
         };
 
-        Canvas.SetLeft(node, centerX - 126);
-        Canvas.SetTop(node, centerY - 69);
+        Canvas.SetLeft(node, centerX - S(126));
+        Canvas.SetTop(node, centerY - S(69));
         GraphCanvas.Children.Add(node);
     }
 
     private void DrawApplicationNode(InstalledApplication application, double centerX, double centerY)
     {
+        double S(double value) => value * _zoom;
+
         // Luminous point with a floating text label; no application card.
         var halo = new Ellipse
         {
-            Width = 24,
-            Height = 24,
+            Width = S(24),
+            Height = S(24),
             Fill = new SolidColorBrush(Color.FromArgb(20, 214, 183, 122)),
             Stroke = new SolidColorBrush(Color.FromArgb(95, 214, 183, 122)),
-            StrokeThickness = 1
+            StrokeThickness = Math.Max(0.5, S(1))
         };
-        Canvas.SetLeft(halo, centerX - 12);
-        Canvas.SetTop(halo, centerY - 12);
+        Canvas.SetLeft(halo, centerX - S(12));
+        Canvas.SetTop(halo, centerY - S(12));
         GraphCanvas.Children.Add(halo);
 
         var star = new Ellipse
         {
-            Width = 8,
-            Height = 8,
+            Width = S(8),
+            Height = S(8),
             Fill = Brush(224, 192, 137),
             Stroke = Brush(244, 227, 194),
-            StrokeThickness = 1
+            StrokeThickness = Math.Max(0.5, S(1))
         };
-        Canvas.SetLeft(star, centerX - 4);
-        Canvas.SetTop(star, centerY - 4);
+        Canvas.SetLeft(star, centerX - S(4));
+        Canvas.SetTop(star, centerY - S(4));
         GraphCanvas.Children.Add(star);
 
         var details = new StackPanel
         {
-            Spacing = 2
+            Spacing = S(2)
         };
 
         details.Children.Add(new TextBlock
         {
             Text = application.DisplayName,
-            Width = AppNodeWidth - 16,
-            FontSize = 11,
+            Width = S(AppNodeWidth - 16),
+            FontSize = S(11),
             FontWeight = FontWeights.SemiBold,
             Foreground = Brush(229, 228, 222),
             TextWrapping = TextWrapping.Wrap
@@ -331,8 +337,8 @@ public sealed partial class MainWindow : Window
             details.Children.Add(new TextBlock
             {
                 Text = application.Publisher,
-                Width = AppNodeWidth - 16,
-                FontSize = 9,
+                Width = S(AppNodeWidth - 16),
+                FontSize = S(9),
                 Foreground = Brush(143, 153, 165),
                 TextWrapping = TextWrapping.Wrap
             });
@@ -340,16 +346,16 @@ public sealed partial class MainWindow : Window
 
         var label = new Border
         {
-            Width = AppNodeWidth,
+            Width = S(AppNodeWidth),
             Background = new SolidColorBrush(Color.FromArgb(178, 14, 18, 24)),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(7, 5, 7, 5),
+            CornerRadius = new CornerRadius(S(4)),
+            Padding = new Thickness(S(7), S(5), S(7), S(5)),
             Child = details
         };
 
         ToolTipService.SetToolTip(label, application.ExecutablePath);
-        Canvas.SetLeft(label, centerX - AppNodeWidth / 2);
-        Canvas.SetTop(label, centerY + 12);
+        Canvas.SetLeft(label, centerX - S(AppNodeWidth / 2));
+        Canvas.SetTop(label, centerY + S(12));
         GraphCanvas.Children.Add(label);
     }
 
