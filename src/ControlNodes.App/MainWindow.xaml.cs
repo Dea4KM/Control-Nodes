@@ -1,5 +1,4 @@
 using Microsoft.UI;
-using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -26,8 +25,6 @@ public sealed partial class MainWindow : Window
     private readonly List<(GraphLink Link, Line Shape)> _graphLines = new();
 
     private ContentControl? _pageHost;
-    private TextBlock? _pageTitle;
-    private TextBlock? _pageSubtitle;
     private TextBlock? _statusText;
     private TextBox? _globalSearch;
     private StackPanel? _appListHost;
@@ -81,7 +78,7 @@ public sealed partial class MainWindow : Window
                 @"C:\Program Files\Blender Foundation\Blender 4.3", "3D creation suite. Example inventory record.", "BL", "#E5A66F"),
             new AppEntry("vscode", "Visual Studio Code", "Application", "Microsoft Corporation", "1.96.4",
                 @"C:\Users\Demo\AppData\Local\Programs\Microsoft VS Code", "Code editor. Example inventory record.", "VS", "#62B6E9"),
-            new AppEntry("vc-runtime", "Microsoft Visual C++ Runtime", "Runtime", "Microsoft Corporation", "14.42",
+            new AppEntry("vcredist", "Microsoft Visual C++ Runtime", "Runtime", "Microsoft Corporation", "14.42",
                 @"C:\Windows\System32", "Shared C/C++ runtime component. Example inventory record.", "VC", "#88D6C8"),
             new AppEntry("webview", "Microsoft Edge WebView2", "Runtime", "Microsoft Corporation", "131.0",
                 @"C:\Program Files (x86)\Microsoft\EdgeWebView", "Embedded web runtime. Example inventory record.", "WV", "#77CDBB"),
@@ -285,11 +282,6 @@ public sealed partial class MainWindow : Window
             pair.Value.Background = Brush(active ? "#1B2925" : "#0E1519");
             pair.Value.Foreground = Brush(active ? "#EAF0EA" : "#91A09D");
         }
-
-        if (_pageTitle != null)
-            _pageTitle.Text = page;
-        if (_pageSubtitle != null)
-            _pageSubtitle.Text = PageDescription(page);
 
         if (_pageHost != null)
         {
@@ -773,7 +765,7 @@ public sealed partial class MainWindow : Window
 
     private void GraphNode_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_draggedCard != sender || _graphCanvas == null)
+        if (!ReferenceEquals(_draggedCard, sender) || _graphCanvas == null)
             return;
 
         var point = e.GetCurrentPoint(_graphCanvas).Position;
@@ -822,7 +814,7 @@ public sealed partial class MainWindow : Window
 
     private void GraphNode_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
-        if (_draggedCard == sender)
+        if (ReferenceEquals(_draggedCard, sender))
         {
             _draggedCard = null;
             _draggedNode = null;
@@ -1103,7 +1095,7 @@ public sealed partial class MainWindow : Window
         return border;
     }
 
-    private static UIElement MiniNode(string name, string accent)
+    private static Border MiniNode(string name, string accent)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = Brush(accent), VerticalAlignment = VerticalAlignment.Center });
