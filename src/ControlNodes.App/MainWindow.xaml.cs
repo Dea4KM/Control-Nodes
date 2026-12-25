@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -21,12 +22,30 @@ public sealed partial class MainWindow : Window
     private List<ScatterPosition> _positions = new();
     private double _graphBaseSize = 2400;
     private double _spread = 280;
+    private const double MinZoom = 0.35;
+    private const double MaxZoom = 4.0;
+    private const double CameraSmoothingSeconds = 0.115;
+
+    private readonly CompositeTransform _cameraTransform = new();
+    private double _cameraX;
+    private double _cameraY;
+    private double _zoom = 1.0;
+    private double _targetCameraX;
+    private double _targetCameraY;
     private double _targetZoom = 1.0;
-    private bool _wheelHandlerAttached;
+    private long _lastFrameTimestamp;
+    private bool _renderingAttached;
+    private bool _pointerHandlersAttached;
+    private bool _isPanning;
+    private uint _activePointerId;
+    private Windows.Foundation.Point _lastPointerPosition;
 
     public MainWindow()
     {
         InitializeComponent();
+
+        // RenderTransform changes the camera without rebuilding or relaying out nodes.
+        GraphCanvas.RenderTransform = _cameraTransform;
 
         // Layer 01 is the current Windows computer. It is not loaded from a cache.
         DrawGraph();
@@ -75,8 +94,7 @@ public sealed partial class MainWindow : Window
     {
         GraphCanvas.Children.Clear();
 
-        // The Canvas is laid out at its actual rendered size. We scale every
-        // coordinate and element below instead of combining Width and RenderTransform.
+        // Keep one stable graph coordinate space. Camera movement is a render transform.
         GraphCanvas.Width = _graphBaseSize;
         GraphCanvas.Height = _graphBaseSize;
 
@@ -169,71 +187,201 @@ public sealed partial class MainWindow : Window
     {
         var point = e.GetCurrentPoint(GraphScrollViewer);
         var wheelDelta = point.Properties.MouseWheelDelta;
+        e.Handled = true;
+
         if (wheelDelta == 0)
             return;
 
         var pointer = point.Position;
-        var currentZoom = Math.Max(0.01, GraphScrollViewer.ZoomFactor);
+        var viewportCenterX = GraphScrollViewer.ActualWidth / 2;
+        var viewportCenterY = GraphScrollViewer.ActualHeight / 2;
 
-        // Accumulate against the requested zoom so fast wheel input is not lost
-        // while the ScrollViewer is animating toward the previous target.
-        var zoomFactor = Math.Pow(1.12, wheelDelta / 120.0);
-        var newZoom = Math.Clamp(_targetZoom * zoomFactor, 0.5, 2.2);
+        // Resolve the anchor against the target camera so rapid wheel events accumulate.
+        var anchorWorldX = _targetCameraX + (pointer.X - viewportCenterX) / _targetZoom;
+        var anchorWorldY = _targetCameraY + (pointer.Y - viewportCenterY) / _targetZoom;
 
-        if (Math.Abs(newZoom - _targetZoom) > 0.0001)
-        {
-            // Keep the graph point under the pointer stationary during zoom.
-            var graphPointX = (GraphScrollViewer.HorizontalOffset + pointer.X) / currentZoom;
-            var graphPointY = (GraphScrollViewer.VerticalOffset + pointer.Y) / currentZoom;
+        // Match the standalone prototype's wheel response.
+        var zoomFactor = Math.Exp(wheelDelta * 0.00135);
+        var newZoom = Math.Clamp(_targetZoom * zoomFactor, MinZoom, MaxZoom);
 
-            var horizontal = Math.Max(0, graphPointX * newZoom - pointer.X);
-            var vertical = Math.Max(0, graphPointY * newZoom - pointer.Y);
+        if (Math.Abs(newZoom - _targetZoom) < 0.00001)
+            return;
 
-            _targetZoom = newZoom;
+        _targetZoom = newZoom;
+        _targetCameraX = anchorWorldX - (pointer.X - viewportCenterX) / newZoom;
+        _targetCameraY = anchorWorldY - (pointer.Y - viewportCenterY) / newZoom;
 
-            // Let WinUI animate the native zoom instead of rebuilding graph nodes.
-            GraphScrollViewer.ChangeView(horizontal, vertical, (float)newZoom, false);
-        }
-
-        e.Handled = true;
+        StartCameraAnimation();
     }
 
     private void GraphScrollViewer_Loaded(object sender, RoutedEventArgs e)
     {
-        // Handle the wheel on the Canvas, before it bubbles to ScrollViewer's
-        // built-in wheel-scroll behavior. Include already-handled pointer events.
-        if (!_wheelHandlerAttached)
+        if (!_pointerHandlersAttached)
         {
+            // Capture input on the canvas before it can become normal ScrollViewer scrolling.
             GraphCanvas.AddHandler(
                 UIElement.PointerWheelChangedEvent,
                 new PointerEventHandler(GraphScrollViewer_PointerWheelChanged),
                 true);
-            _wheelHandlerAttached = true;
+            GraphCanvas.AddHandler(
+                UIElement.PointerPressedEvent,
+                new PointerEventHandler(GraphCanvas_PointerPressed),
+                true);
+            GraphCanvas.AddHandler(
+                UIElement.PointerMovedEvent,
+                new PointerEventHandler(GraphCanvas_PointerMoved),
+                true);
+            GraphCanvas.AddHandler(
+                UIElement.PointerReleasedEvent,
+                new PointerEventHandler(GraphCanvas_PointerReleased),
+                true);
+            GraphCanvas.AddHandler(
+                UIElement.PointerCanceledEvent,
+                new PointerEventHandler(GraphCanvas_PointerReleased),
+                true);
+
+            _pointerHandlersAttached = true;
         }
 
         CenterGraph();
     }
 
+    private void GraphScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ApplyCameraTransform();
+    }
+
+    private void GraphCanvas_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(GraphScrollViewer);
+
+        // Only the primary mouse button pans; touch and pen pointers can pan directly.
+        if (e.Pointer.PointerDeviceType == Windows.Devices.Input.PointerDeviceType.Mouse &&
+            !point.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        _isPanning = true;
+        _activePointerId = e.Pointer.PointerId;
+        _lastPointerPosition = point.Position;
+        GraphCanvas.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void GraphCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isPanning || e.Pointer.PointerId != _activePointerId)
+            return;
+
+        var point = e.GetCurrentPoint(GraphScrollViewer).Position;
+        var deltaX = point.X - _lastPointerPosition.X;
+        var deltaY = point.Y - _lastPointerPosition.Y;
+
+        _targetCameraX -= deltaX / _targetZoom;
+        _targetCameraY -= deltaY / _targetZoom;
+        _lastPointerPosition = point;
+
+        StartCameraAnimation();
+        e.Handled = true;
+    }
+
+    private void GraphCanvas_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isPanning || e.Pointer.PointerId != _activePointerId)
+            return;
+
+        _isPanning = false;
+        GraphCanvas.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void StartCameraAnimation()
+    {
+        if (_renderingAttached)
+            return;
+
+        _lastFrameTimestamp = 0;
+        CompositionTarget.Rendering += CompositionTarget_Rendering;
+        _renderingAttached = true;
+    }
+
+    private void CompositionTarget_Rendering(object? sender, object e)
+    {
+        var now = Stopwatch.GetTimestamp();
+        var deltaSeconds = _lastFrameTimestamp == 0
+            ? 1.0 / 60.0
+            : (now - _lastFrameTimestamp) / (double)Stopwatch.Frequency;
+        _lastFrameTimestamp = now;
+
+        // Frame-rate-independent exponential easing; wheel events never restart an animation.
+        deltaSeconds = Math.Clamp(deltaSeconds, 0, 0.064);
+        var blend = 1.0 - Math.Exp(-deltaSeconds / CameraSmoothingSeconds);
+
+        _cameraX += (_targetCameraX - _cameraX) * blend;
+        _cameraY += (_targetCameraY - _cameraY) * blend;
+
+        var logZoom = Math.Log(_zoom);
+        var logTargetZoom = Math.Log(_targetZoom);
+        _zoom = Math.Exp(logZoom + (logTargetZoom - logZoom) * blend);
+
+        var settled =
+            Math.Abs(_targetCameraX - _cameraX) < 0.015 &&
+            Math.Abs(_targetCameraY - _cameraY) < 0.015 &&
+            Math.Abs(_targetZoom - _zoom) < 0.00008;
+
+        if (settled)
+        {
+            _cameraX = _targetCameraX;
+            _cameraY = _targetCameraY;
+            _zoom = _targetZoom;
+        }
+
+        ApplyCameraTransform();
+
+        if (settled)
+        {
+            CompositionTarget.Rendering -= CompositionTarget_Rendering;
+            _renderingAttached = false;
+            _lastFrameTimestamp = 0;
+        }
+    }
+
+    private void ApplyCameraTransform()
+    {
+        var viewportWidth = GraphScrollViewer.ActualWidth;
+        var viewportHeight = GraphScrollViewer.ActualHeight;
+
+        _cameraTransform.CenterX = 0;
+        _cameraTransform.CenterY = 0;
+        _cameraTransform.ScaleX = _zoom;
+        _cameraTransform.ScaleY = _zoom;
+        _cameraTransform.TranslateX = viewportWidth / 2 - _cameraX * _zoom;
+        _cameraTransform.TranslateY = viewportHeight / 2 - _cameraY * _zoom;
+    }
+
     private void CenterGraph()
     {
-        // Reset to the natural graph scale after a fresh scan or initial load.
+        // Initial load and rescans reset immediately to the graph's natural center.
+        if (_renderingAttached)
+        {
+            CompositionTarget.Rendering -= CompositionTarget_Rendering;
+            _renderingAttached = false;
+        }
+
+        _lastFrameTimestamp = 0;
+        _cameraX = _targetCameraX = GraphCanvas.Width / 2;
+        _cameraY = _targetCameraY = GraphCanvas.Height / 2;
+        _zoom = _targetZoom = 1.0;
+        ApplyCameraTransform();
+    }
+
+    private void ResetViewButton_Click(object sender, RoutedEventArgs e)
+    {
+        _targetCameraX = GraphCanvas.Width / 2;
+        _targetCameraY = GraphCanvas.Height / 2;
         _targetZoom = 1.0;
-        GraphScrollViewer.ChangeView(null, null, 1.0f, true);
-        GraphScrollViewer.UpdateLayout();
-
-        var centerX = GraphCanvas.Width / 2;
-        var centerY = GraphCanvas.Height / 2;
-
-        var horizontalOffset = Math.Clamp(
-            centerX - GraphScrollViewer.ViewportWidth / 2,
-            0,
-            GraphScrollViewer.ScrollableWidth);
-        var verticalOffset = Math.Clamp(
-            centerY - GraphScrollViewer.ViewportHeight / 2,
-            0,
-            GraphScrollViewer.ScrollableHeight);
-
-        GraphScrollViewer.ChangeView(horizontalOffset, verticalOffset, 1.0f, true);
+        StartCameraAnimation();
     }
 
     private void DrawSystemNode(double centerX, double centerY)
