@@ -21,7 +21,7 @@ public sealed partial class MainWindow : Window
     private List<ScatterPosition> _positions = new();
     private double _graphBaseSize = 2400;
     private double _spread = 280;
-    private double _zoom = 1.0;
+    private double _targetZoom = 1.0;
     private bool _wheelHandlerAttached;
 
     public MainWindow()
@@ -77,11 +77,11 @@ public sealed partial class MainWindow : Window
 
         // The Canvas is laid out at its actual rendered size. We scale every
         // coordinate and element below instead of combining Width and RenderTransform.
-        GraphCanvas.Width = _graphBaseSize * _zoom;
-        GraphCanvas.Height = _graphBaseSize * _zoom;
+        GraphCanvas.Width = _graphBaseSize;
+        GraphCanvas.Height = _graphBaseSize;
 
-        var centerX = (_graphBaseSize / 2) * _zoom;
-        var centerY = (_graphBaseSize / 2) * _zoom;
+        var centerX = _graphBaseSize / 2;
+        var centerY = _graphBaseSize / 2;
 
         // A faint spoke only means "discovered on this system".
         // There are no relationships drawn between application nodes.
@@ -91,10 +91,10 @@ public sealed partial class MainWindow : Window
             {
                 X1 = centerX,
                 Y1 = centerY,
-                X2 = centerX + position.X * _zoom,
-                Y2 = centerY + position.Y * _zoom,
+                X2 = centerX + position.X,
+                Y2 = centerY + position.Y,
                 Stroke = new SolidColorBrush(Color.FromArgb(95, 105, 117, 132)),
-                StrokeThickness = Math.Max(0.6, _zoom)
+                StrokeThickness = 1
             });
         }
 
@@ -102,8 +102,8 @@ public sealed partial class MainWindow : Window
         {
             DrawApplicationNode(
                 _applications[i],
-                centerX + _positions[i].X * _zoom,
-                centerY + _positions[i].Y * _zoom);
+                centerX + _positions[i].X,
+                centerY + _positions[i].Y);
         }
 
         DrawSystemNode(centerX, centerY);
@@ -173,31 +173,26 @@ public sealed partial class MainWindow : Window
             return;
 
         var pointer = point.Position;
+        var currentZoom = Math.Max(0.01, GraphScrollViewer.ZoomFactor);
 
-        // Convert the mouse position to unscaled graph coordinates first.
-        var graphPointX = (GraphScrollViewer.HorizontalOffset + pointer.X) / _zoom;
-        var graphPointY = (GraphScrollViewer.VerticalOffset + pointer.Y) / _zoom;
+        // Accumulate against the requested zoom so fast wheel input is not lost
+        // while the ScrollViewer is animating toward the previous target.
+        var zoomFactor = Math.Pow(1.12, wheelDelta / 120.0);
+        var newZoom = Math.Clamp(_targetZoom * zoomFactor, 0.5, 2.2);
 
-        // Smooth, bounded wheel steps. One notch changes the scale by about 10%.
-        var zoomFactor = Math.Pow(1.10, wheelDelta / 120.0);
-        var newZoom = Math.Clamp(_zoom * zoomFactor, 0.5, 2.2);
-
-        if (Math.Abs(newZoom - _zoom) > 0.0001)
+        if (Math.Abs(newZoom - _targetZoom) > 0.0001)
         {
-            _zoom = newZoom;
-            DrawGraph(centerView: false);
+            // Keep the graph point under the pointer stationary during zoom.
+            var graphPointX = (GraphScrollViewer.HorizontalOffset + pointer.X) / currentZoom;
+            var graphPointY = (GraphScrollViewer.VerticalOffset + pointer.Y) / currentZoom;
 
-            // The Canvas dimensions now match the scaled drawing, so ScrollViewer
-            // has a single, consistent extent to calculate offsets against.
-            GraphScrollViewer.UpdateLayout();
+            var horizontal = Math.Max(0, graphPointX * newZoom - pointer.X);
+            var vertical = Math.Max(0, graphPointY * newZoom - pointer.Y);
 
-            var requestedHorizontal = graphPointX * _zoom - pointer.X;
-            var requestedVertical = graphPointY * _zoom - pointer.Y;
+            _targetZoom = newZoom;
 
-            var horizontal = Math.Clamp(requestedHorizontal, 0, GraphScrollViewer.ScrollableWidth);
-            var vertical = Math.Clamp(requestedVertical, 0, GraphScrollViewer.ScrollableHeight);
-
-            GraphScrollViewer.ChangeView(horizontal, vertical, null, true);
+            // Let WinUI animate the native zoom instead of rebuilding graph nodes.
+            GraphScrollViewer.ChangeView(horizontal, vertical, (float)newZoom, false);
         }
 
         e.Handled = true;
@@ -221,6 +216,9 @@ public sealed partial class MainWindow : Window
 
     private void CenterGraph()
     {
+        // Reset to the natural graph scale after a fresh scan or initial load.
+        _targetZoom = 1.0;
+        GraphScrollViewer.ChangeView(null, null, 1.0f, true);
         GraphScrollViewer.UpdateLayout();
 
         var centerX = GraphCanvas.Width / 2;
@@ -235,12 +233,12 @@ public sealed partial class MainWindow : Window
             0,
             GraphScrollViewer.ScrollableHeight);
 
-        GraphScrollViewer.ChangeView(horizontalOffset, verticalOffset, null, true);
+        GraphScrollViewer.ChangeView(horizontalOffset, verticalOffset, 1.0f, true);
     }
 
     private void DrawSystemNode(double centerX, double centerY)
     {
-        double S(double value) => value * _zoom;
+        double S(double value) => value;
 
         var details = new StackPanel
         {
@@ -303,7 +301,7 @@ public sealed partial class MainWindow : Window
 
     private void DrawApplicationNode(InstalledApplication application, double centerX, double centerY)
     {
-        double S(double value) => value * _zoom;
+        double S(double value) => value;
 
         // Luminous point with a floating text label; no application card.
         var halo = new Ellipse
