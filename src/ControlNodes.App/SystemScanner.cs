@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace ControlNodes;
@@ -7,6 +9,11 @@ internal sealed record InstalledApplication(
     string? Publisher,
     string? Version,
     string ExecutablePath);
+
+internal sealed record ApplicationScanResult(
+    IReadOnlyList<InstalledApplication> Applications,
+    int VisibleControlPanelEntries,
+    int UnresolvedLaunchTargets);
 
 internal static class SystemScanner
 {
@@ -21,25 +28,43 @@ internal static class SystemScanner
         (RegistryHive.CurrentUser, RegistryView.Registry32)
     ];
 
-    public static IReadOnlyList<InstalledApplication> ScanInstalledApplications()
+    public static ApplicationScanResult ScanInstalledApplications()
     {
-        var applicationsByPath = new Dictionary<string, InstalledApplication>(
+        // Several distinct Control Panel entries can share the same icon executable.
+        // Deduplicate by program identity, not by executable path.
+        var applicationsByIdentity = new Dictionary<string, InstalledApplication>(
             StringComparer.OrdinalIgnoreCase);
+        var startMenuTargets = BuildStartMenuTargetIndex();
+        var visibleEntries = 0;
+        var unresolvedTargets = 0;
 
         // These are the registry locations used by Programs and Features.
         // They are read from Windows each time the user presses Scan.
         foreach (var (hive, view) in RegistryLocations)
-            ScanRegistryLocation(hive, view, applicationsByPath);
+        {
+            ScanRegistryLocation(
+                hive,
+                view,
+                startMenuTargets,
+                applicationsByIdentity,
+                ref visibleEntries,
+                ref unresolvedTargets);
+        }
 
-        return applicationsByPath.Values
+        var applications = applicationsByIdentity.Values
             .OrderBy(application => application.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
+
+        return new ApplicationScanResult(applications, visibleEntries, unresolvedTargets);
     }
 
     private static void ScanRegistryLocation(
         RegistryHive hive,
         RegistryView view,
-        IDictionary<string, InstalledApplication> results)
+        IReadOnlyDictionary<string, string> startMenuTargets,
+        IDictionary<string, InstalledApplication> results,
+        ref int visibleEntries,
+        ref int unresolvedTargets)
     {
         try
         {
@@ -76,18 +101,31 @@ internal static class SystemScanner
                         continue;
                     }
 
-                    var executablePath = ResolveDisplayIcon(
-                        Convert.ToString(appKey.GetValue("DisplayIcon")));
-
-                    // Keep only installed entries whose application executable exists.
-                    if (executablePath is null)
-                        continue;
+                    visibleEntries++;
 
                     var publisher = Convert.ToString(appKey.GetValue("Publisher"))?.Trim();
                     var version = Convert.ToString(appKey.GetValue("DisplayVersion"))?.Trim();
 
+                    var executablePath = ResolveDisplayIcon(
+                        Convert.ToString(appKey.GetValue("DisplayIcon")));
+
+                    // Many Programs and Features entries use a non-launchable icon
+                    // resource. In that case, resolve the matching Start Menu shortcut.
+                    if (executablePath is null)
+                    {
+                        executablePath = ResolveStartMenuTarget(displayName, startMenuTargets);
+                    }
+
+                    // Keep the entry visible only when a real launchable executable is found.
+                    if (executablePath is null)
+                    {
+                        unresolvedTargets++;
+                        continue;
+                    }
+
+                    var identity = CreateEntryIdentity(displayName, publisher);
                     results.TryAdd(
-                        executablePath,
+                        identity,
                         new InstalledApplication(displayName, publisher, version, executablePath));
                 }
                 catch
@@ -100,6 +138,141 @@ internal static class SystemScanner
         {
             // Some registry hives or views may be unavailable; scan the remaining locations.
         }
+    }
+
+    private static Dictionary<string, string> BuildStartMenuTargetIndex()
+    {
+        var targets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var programsFolders = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
+        };
+
+        foreach (var folder in programsFolders.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            IEnumerable<string> shortcuts;
+            try
+            {
+                shortcuts = Directory.EnumerateFiles(folder, "*.lnk", SearchOption.AllDirectories).ToArray();
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var shortcutPath in shortcuts)
+            {
+                try
+                {
+                    var shortcutName = NormalizeIdentityPart(
+                        Path.GetFileNameWithoutExtension(shortcutPath));
+                    if (shortcutName.Length == 0)
+                        continue;
+
+                    var targetPath = ResolveShortcutTarget(shortcutPath);
+                    if (targetPath is null)
+                        continue;
+
+                    targets.TryAdd(shortcutName, targetPath);
+                }
+                catch
+                {
+                    // Ignore broken or inaccessible shortcuts.
+                }
+            }
+        }
+
+        return targets;
+    }
+
+    private static string? ResolveStartMenuTarget(
+        string displayName,
+        IReadOnlyDictionary<string, string> startMenuTargets)
+    {
+        var exactName = NormalizeIdentityPart(displayName);
+        if (startMenuTargets.TryGetValue(exactName, out var exactTarget) &&
+            IsExistingExecutable(exactTarget))
+        {
+            return Path.GetFullPath(exactTarget);
+        }
+
+        // Some installers append " (version)" or " app" to the Start Menu link.
+        // Accept a prefix match only when it maps to exactly one executable.
+        var prefixMatches = startMenuTargets
+            .Where(pair =>
+                pair.Key.Length >= 5 &&
+                exactName.Length >= 5 &&
+                (pair.Key.StartsWith(exactName, StringComparison.OrdinalIgnoreCase) ||
+                 exactName.StartsWith(pair.Key, StringComparison.OrdinalIgnoreCase)))
+            .Select(pair => pair.Value)
+            .Where(IsExistingExecutable)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(2)
+            .ToArray();
+
+        return prefixMatches.Length == 1
+            ? Path.GetFullPath(prefixMatches[0])
+            : null;
+    }
+
+    private static string? ResolveShortcutTarget(string shortcutPath)
+    {
+        object? shell = null;
+        object? shortcut = null;
+
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType is null)
+                return null;
+
+            shell = Activator.CreateInstance(shellType);
+            if (shell is null)
+                return null;
+
+            shortcut = shellType.InvokeMember(
+                "CreateShortcut",
+                BindingFlags.InvokeMethod,
+                binder: null,
+                target: shell,
+                args: [shortcutPath]);
+
+            if (shortcut is null)
+                return null;
+
+            var targetValue = shortcut.GetType().InvokeMember(
+                "TargetPath",
+                BindingFlags.GetProperty,
+                binder: null,
+                target: shortcut,
+                args: null);
+
+            var targetPath = Convert.ToString(targetValue);
+            return IsExistingExecutable(targetPath) ? targetPath : null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (shortcut is not null && Marshal.IsComObject(shortcut))
+                Marshal.FinalReleaseComObject(shortcut);
+
+            if (shell is not null && Marshal.IsComObject(shell))
+                Marshal.FinalReleaseComObject(shell);
+        }
+    }
+
+    private static string CreateEntryIdentity(string displayName, string? publisher)
+    {
+        return $"{NormalizeIdentityPart(displayName)}|{NormalizeIdentityPart(publisher ?? string.Empty)}";
+    }
+
+    private static string NormalizeIdentityPart(string value)
+    {
+        return string.Concat(value.Where(char.IsLetterOrDigit)).ToUpperInvariant();
     }
 
     private static bool IsTrue(object? value)
@@ -144,13 +317,19 @@ internal static class SystemScanner
             candidate = expanded[..(exeEnd + 4)].Trim();
         }
 
-        if (!Path.IsPathRooted(candidate) ||
-            !string.Equals(Path.GetExtension(candidate), ".exe", StringComparison.OrdinalIgnoreCase) ||
-            !File.Exists(candidate))
-        {
-            return null;
-        }
+        return IsExistingExecutable(candidate)
+            ? Path.GetFullPath(candidate)
+            : null;
+    }
 
-        return Path.GetFullPath(candidate);
+    private static bool IsExistingExecutable(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        var expanded = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+        return Path.IsPathRooted(expanded) &&
+               string.Equals(Path.GetExtension(expanded), ".exe", StringComparison.OrdinalIgnoreCase) &&
+               File.Exists(expanded);
     }
 }
