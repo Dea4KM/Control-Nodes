@@ -10,8 +10,10 @@ namespace ControlNodes;
 
 public sealed partial class MainWindow : Window
 {
-    private const double AppNodeWidth = 176;
-    private const double AppNodeHeight = 66;
+    private const double AppNodeWidth = 188;
+    private const double AppNodeHeight = 38;
+
+    private readonly Random _layoutRandom = new();
 
     private IReadOnlyList<InstalledApplication> _applications =
         Array.Empty<InstalledApplication>();
@@ -63,55 +65,36 @@ public sealed partial class MainWindow : Window
         GraphCanvas.Children.Clear();
 
         var count = _applications.Count;
-        var radius = count == 0
-            ? 230
-            : Math.Max(250, count * (AppNodeWidth + 28) / (2 * Math.PI));
+        var positions = CreateScatterPositions(count, out var spread);
 
-        var canvasSize = Math.Max(900, 2 * (radius + AppNodeWidth / 2 + 110));
+        var canvasSize = Math.Max(900, 2 * (spread + AppNodeWidth + 90));
         GraphCanvas.Width = canvasSize;
         GraphCanvas.Height = canvasSize;
 
         var centerX = canvasSize / 2;
         var centerY = canvasSize / 2;
 
-        // Layer 02 orbit. Every app is connected to the single Layer 01 system node.
-        if (count > 0)
+        // Each faint spoke means "this app is installed on this system".
+        // There are deliberately no app-to-app connections or enclosing orbit.
+        foreach (var position in positions)
         {
-            var orbit = new Ellipse
+            GraphCanvas.Children.Add(new Line
             {
-                Width = radius * 2,
-                Height = radius * 2,
-                Stroke = new SolidColorBrush(Color.FromArgb(55, 95, 155, 181)),
+                X1 = centerX,
+                Y1 = centerY,
+                X2 = centerX + position.X,
+                Y2 = centerY + position.Y,
+                Stroke = new SolidColorBrush(Color.FromArgb(72, 71, 133, 163)),
                 StrokeThickness = 1
-            };
-            Canvas.SetLeft(orbit, centerX - radius);
-            Canvas.SetTop(orbit, centerY - radius);
-            GraphCanvas.Children.Add(orbit);
+            });
+        }
 
-            for (var i = 0; i < count; i++)
-            {
-                var angle = -Math.PI / 2 + 2 * Math.PI * i / count;
-                var x = centerX + Math.Cos(angle) * radius;
-                var y = centerY + Math.Sin(angle) * radius;
-
-                GraphCanvas.Children.Add(new Line
-                {
-                    X1 = centerX,
-                    Y1 = centerY,
-                    X2 = x,
-                    Y2 = y,
-                    Stroke = new SolidColorBrush(Color.FromArgb(145, 71, 133, 163)),
-                    StrokeThickness = 1.3
-                });
-            }
-
-            for (var i = 0; i < count; i++)
-            {
-                var angle = -Math.PI / 2 + 2 * Math.PI * i / count;
-                var x = centerX + Math.Cos(angle) * radius;
-                var y = centerY + Math.Sin(angle) * radius;
-                DrawApplicationNode(_applications[i], x, y);
-            }
+        for (var i = 0; i < count; i++)
+        {
+            DrawApplicationNode(
+                _applications[i],
+                centerX + positions[i].X,
+                centerY + positions[i].Y);
         }
 
         DrawSystemNode(centerX, centerY);
@@ -119,6 +102,54 @@ public sealed partial class MainWindow : Window
 
         CenterGraph();
     }
+
+    private List<ScatterPosition> CreateScatterPositions(int count, out double spread)
+    {
+        var positions = new List<ScatterPosition>(count);
+
+        // A loose cloud of points, not a circle, ring, grid, or fixed orbit.
+        spread = Math.Max(280, 170 + Math.Sqrt(Math.Max(1, count)) * 47);
+
+        for (var i = 0; i < count; i++)
+        {
+            var placed = false;
+
+            while (!placed)
+            {
+                var attempts = Math.Max(500, count * 30);
+
+                for (var attempt = 0; attempt < attempts; attempt++)
+                {
+                    var x = (_layoutRandom.NextDouble() * 2 - 1) * spread;
+                    var y = (_layoutRandom.NextDouble() * 2 - 1) * spread;
+
+                    // Leave a clear pocket around the central System node.
+                    if (Math.Abs(x) < 165 && Math.Abs(y) < 105)
+                        continue;
+
+                    // Keep labels/nodes separated so the random cloud remains readable.
+                    var overlaps = positions.Any(existing =>
+                        Math.Abs(x - existing.X) < AppNodeWidth + 16 &&
+                        Math.Abs(y - existing.Y) < AppNodeHeight + 14);
+
+                    if (overlaps)
+                        continue;
+
+                    positions.Add(new ScatterPosition(x, y));
+                    placed = true;
+                    break;
+                }
+
+                // Increase the cloud only if there isn't room for another readable node.
+                if (!placed)
+                    spread += 55;
+            }
+        }
+
+        return positions;
+    }
+
+    private readonly record struct ScatterPosition(double X, double Y);
 
     private void GraphScrollViewer_Loaded(object sender, RoutedEventArgs e)
     {
@@ -193,10 +224,34 @@ public sealed partial class MainWindow : Window
 
     private void DrawApplicationNode(InstalledApplication application, double centerX, double centerY)
     {
+        // Small luminous point plus a floating label: more like a star map than a card grid.
+        var halo = new Ellipse
+        {
+            Width = 25,
+            Height = 25,
+            Fill = new SolidColorBrush(Color.FromArgb(24, 103, 194, 255)),
+            Stroke = new SolidColorBrush(Color.FromArgb(90, 103, 194, 255)),
+            StrokeThickness = 1
+        };
+        Canvas.SetLeft(halo, centerX - 12.5);
+        Canvas.SetTop(halo, centerY - 12.5);
+        GraphCanvas.Children.Add(halo);
+
+        var star = new Ellipse
+        {
+            Width = 9,
+            Height = 9,
+            Fill = Brush(165, 218, 255),
+            Stroke = Brush(225, 243, 255),
+            StrokeThickness = 1
+        };
+        Canvas.SetLeft(star, centerX - 4.5);
+        Canvas.SetTop(star, centerY - 4.5);
+        GraphCanvas.Children.Add(star);
+
         var details = new StackPanel
         {
-            Spacing = 4,
-            VerticalAlignment = VerticalAlignment.Center
+            Spacing = 1
         };
 
         details.Children.Add(new TextBlock
@@ -212,7 +267,7 @@ public sealed partial class MainWindow : Window
         details.Children.Add(new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(application.Publisher)
-                ? "INSTALLED APPLICATION"
+                ? "INSTALLED APP"
                 : application.Publisher,
             FontSize = 9,
             Foreground = Brush(132, 157, 181),
@@ -220,22 +275,20 @@ public sealed partial class MainWindow : Window
             TextWrapping = TextWrapping.NoWrap
         });
 
-        var node = new Border
+        var label = new Border
         {
-            Width = AppNodeWidth,
+            Width = 164,
             Height = AppNodeHeight,
-            Padding = new Thickness(12, 8, 12, 8),
-            Background = Brush(15, 30, 45),
-            BorderBrush = Brush(48, 91, 124),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Color.FromArgb(145, 8, 17, 29)),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(5, 2, 5, 2),
             Child = details
         };
 
-        ToolTipService.SetToolTip(node, application.ExecutablePath);
-        Canvas.SetLeft(node, centerX - AppNodeWidth / 2);
-        Canvas.SetTop(node, centerY - AppNodeHeight / 2);
-        GraphCanvas.Children.Add(node);
+        ToolTipService.SetToolTip(label, application.ExecutablePath);
+        Canvas.SetLeft(label, centerX + 16);
+        Canvas.SetTop(label, centerY - AppNodeHeight / 2);
+        GraphCanvas.Children.Add(label);
     }
 
     private static SolidColorBrush Brush(byte red, byte green, byte blue)
