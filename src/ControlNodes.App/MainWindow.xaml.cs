@@ -180,16 +180,22 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            var discoveredIds = new HashSet<string>(
+                discovered.Select(item => item.Id),
+                StringComparer.OrdinalIgnoreCase);
+
+            // Remove applications that are no longer installed. Their coordinates
+            // become free space immediately; we do not reserve or archive old slots.
+            _layoutHistory.RemoveAll(node => !discoveredIds.Contains(node.Id));
+
             var savedById = _layoutHistory.ToDictionary(
                 node => node.Id,
                 StringComparer.OrdinalIgnoreCase);
 
+            // Only currently installed nodes occupy graph space.
             var occupiedPositions = _layoutHistory
                 .Select(node => new ScatterPosition(node.X, node.Y))
                 .ToList();
-
-            foreach (var node in _layoutHistory)
-                node.IsInstalled = false;
 
             foreach (var item in discovered)
             {
@@ -204,7 +210,7 @@ public sealed partial class MainWindow : Window
                     continue;
                 }
 
-                // Only a genuinely new application gets a new position.
+                // New applications can use any space freed by the same scan.
                 var newPosition = FindNextFreePosition(occupiedPositions);
                 var newNode = new SavedApplicationNode
                 {
@@ -226,7 +232,6 @@ public sealed partial class MainWindow : Window
 
         // Keep the visible node order tied to the live scan, not cache insertion order.
         var installedById = _layoutHistory
-            .Where(node => node.IsInstalled)
             .ToDictionary(node => node.Id, StringComparer.OrdinalIgnoreCase);
 
         _applications = discovered
@@ -241,6 +246,7 @@ public sealed partial class MainWindow : Window
             })
             .ToList();
 
+        // A reinstalled app is new if its previous removal was seen by a scan.
         return discovered.Count(item => !previouslyKnownIds.Contains(item.Id));
     }
 
@@ -303,8 +309,11 @@ public sealed partial class MainWindow : Window
                         return dx * dx + dy * dy;
                     });
 
+                // Prefer a nearby vacant gap over pushing the graph outward.
+                // Existing nodes are never moved to create the gap.
+                var nearestDistance = Math.Sqrt(nearestDistanceSquared);
                 var distanceFromRoot = Math.Sqrt(x * x + y * y);
-                var score = Math.Sqrt(nearestDistanceSquared) + distanceFromRoot * 0.12;
+                var score = distanceFromRoot + nearestDistance * 0.35;
 
                 if (score < bestScore)
                 {
