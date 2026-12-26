@@ -56,6 +56,8 @@ public sealed partial class MainWindow : Window
     private bool _isPanning;
     private uint _activePointerId;
     private Windows.Foundation.Point _lastPointerPosition;
+    private Windows.Foundation.Point _lastInteractionPosition;
+    private bool _hasLastInteractionPosition;
 
     public MainWindow()
     {
@@ -975,9 +977,27 @@ public sealed partial class MainWindow : Window
     private double GetScreenDistance(ScatterPosition position)
     {
         var graphCenter = _graphBaseSize / 2;
-        var deltaX = (graphCenter + position.X - _targetCameraX) * _targetZoom;
-        var deltaY = (graphCenter + position.Y - _targetCameraY) * _targetZoom;
-        return Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
+        var screenX = GraphScrollViewer.ActualWidth / 2 +
+            (graphCenter + position.X - _targetCameraX) * _targetZoom;
+        var screenY = GraphScrollViewer.ActualHeight / 2 +
+            (graphCenter + position.Y - _targetCameraY) * _targetZoom;
+
+        var centerDeltaX = screenX - GraphScrollViewer.ActualWidth / 2;
+        var centerDeltaY = screenY - GraphScrollViewer.ActualHeight / 2;
+        var centerDistance = Math.Sqrt(
+            centerDeltaX * centerDeltaX + centerDeltaY * centerDeltaY);
+
+        if (!_hasLastInteractionPosition)
+            return centerDistance;
+
+        // Zooming directly over a node should expand it even when the pointer
+        // is away from the viewport center. Panning also updates this position.
+        var pointerDeltaX = screenX - _lastInteractionPosition.X;
+        var pointerDeltaY = screenY - _lastInteractionPosition.Y;
+        var pointerDistance = Math.Sqrt(
+            pointerDeltaX * pointerDeltaX + pointerDeltaY * pointerDeltaY);
+
+        return Math.Min(centerDistance, pointerDistance);
     }
 
     private static double GetStableAngle(string value)
@@ -1053,6 +1073,8 @@ public sealed partial class MainWindow : Window
             return;
 
         var pointer = point.Position;
+        _lastInteractionPosition = pointer;
+        _hasLastInteractionPosition = true;
         var viewportCenterX = GraphScrollViewer.ActualWidth / 2;
         var viewportCenterY = GraphScrollViewer.ActualHeight / 2;
 
@@ -1126,6 +1148,8 @@ public sealed partial class MainWindow : Window
         _isPanning = true;
         _activePointerId = e.Pointer.PointerId;
         _lastPointerPosition = point.Position;
+        _lastInteractionPosition = point.Position;
+        _hasLastInteractionPosition = true;
         GraphViewport.CapturePointer(e.Pointer);
         e.Handled = true;
     }
@@ -1142,6 +1166,8 @@ public sealed partial class MainWindow : Window
         _targetCameraX -= deltaX / _targetZoom;
         _targetCameraY -= deltaY / _targetZoom;
         _lastPointerPosition = point;
+        _lastInteractionPosition = point;
+        _hasLastInteractionPosition = true;
 
         UpdateProgressiveExpansion();
         StartCameraAnimation();
