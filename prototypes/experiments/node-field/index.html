@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Node Field · Experiment</title>
+  <style>
+    :root{color-scheme:dark;font-family:Inter,"Segoe UI",Arial,sans-serif}
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;overflow:hidden;background:#090e15;color:#dfe7ed}
+    .surface{position:absolute;inset:0;background:radial-gradient(ellipse at 52% 47%,rgba(62,95,119,.14),transparent 58%),linear-gradient(180deg,#0b1119,#080d13)}
+    svg{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+    svg.panning{cursor:grabbing}
+    .toolbar{position:absolute;z-index:5;top:14px;left:15px;right:15px;display:flex;align-items:center;justify-content:space-between;pointer-events:none}
+    .identity,.tools{display:flex;align-items:center;gap:7px;pointer-events:auto}
+    .identity{padding:7px 9px;border:1px solid rgba(111,145,170,.2);background:rgba(9,15,23,.78);border-radius:3px}
+    .mark{color:#d7b982;font-size:15px}
+    .title{font-size:9px;font-weight:750;letter-spacing:.14em}
+    .subtitle{display:block;color:#718395;font-size:7px;margin-top:3px;letter-spacing:.12em}
+    button{height:29px;padding:0 9px;border-radius:3px;border:1px solid #2c3b4a;background:rgba(17,27,39,.92);color:#b6c7d4;font-size:8px;font-weight:700;letter-spacing:.08em;cursor:pointer}
+    button:hover{border-color:#6e8aa2;color:#edf4f8}
+    .legend{position:absolute;bottom:15px;left:15px;display:flex;gap:13px;color:#718294;font-size:8px;letter-spacing:.08em;background:rgba(8,13,19,.72);padding:8px 10px;border:1px solid rgba(111,145,170,.15);border-radius:3px}
+    .legend span{display:flex;align-items:center;gap:6px}
+    .dot{width:6px;height:6px;border-radius:50%;background:#d7b982;box-shadow:0 0 9px #b58f55}
+    .dot.app{background:#83b4d2;box-shadow:0 0 9px #537f9e}
+    .hint{position:absolute;bottom:15px;right:15px;color:#687b8d;font-size:8px;letter-spacing:.08em;text-align:right;line-height:1.7}
+    .node-label{fill:#d7e0e8;font-size:13px;font-weight:600;letter-spacing:.03em;text-anchor:middle;paint-order:stroke;stroke:#080d13;stroke-width:4px;stroke-linejoin:round}
+    .node-meta{fill:#72889a;font-size:8px;letter-spacing:.13em;text-anchor:middle;paint-order:stroke;stroke:#080d13;stroke-width:3px}
+  </style>
+</head>
+<body>
+  <div class="surface"></div>
+  <div class="toolbar">
+    <div class="identity"><span class="mark">✳</span><div><span class="title">NODE FIELD</span><span class="subtitle">INTERACTION STARTER</span></div></div>
+    <div class="tools">
+      <button id="add-node">ADD NODE +</button>
+      <button id="toggle-links" aria-pressed="true">CONNECTORS ON</button>
+      <button id="reset">RESET</button>
+    </div>
+  </div>
+  <svg id="map" viewBox="0 0 1200 800" role="img" aria-label="Draggable node map prototype">
+    <defs>
+      <radialGradient id="rootHalo"><stop offset="0" stop-color="#d7b982" stop-opacity=".25"/><stop offset="1" stop-color="#d7b982" stop-opacity="0"/></radialGradient>
+      <radialGradient id="appHalo"><stop offset="0" stop-color="#83b4d2" stop-opacity=".22"/><stop offset="1" stop-color="#83b4d2" stop-opacity="0"/></radialGradient>
+    </defs>
+    <g id="camera"><g id="links"></g><g id="nodes"></g></g>
+  </svg>
+  <div class="legend"><span><i class="dot"></i>SYSTEM</span><span><i class="dot app"></i>APPLICATION</span></div>
+  <div class="hint">DRAG EMPTY SPACE TO PAN<br>DRAG A NODE TO MOVE IT · WHEEL TO ZOOM</div>
+  <script>
+    (() => {
+      const svg = document.getElementById("map");
+      const cameraGroup = document.getElementById("camera");
+      const nodesGroup = document.getElementById("nodes");
+      const linksGroup = document.getElementById("links");
+      const NS = "http://www.w3.org/2000/svg";
+      const initialNodes = [
+        {id:"system",name:"SYSTEM",kind:"root",x:600,y:405,meta:"ROOT NODE"},
+        {id:"edge",name:"MICROSOFT EDGE",kind:"app",x:865,y:268,meta:"APPLICATION"},
+        {id:"discord",name:"DISCORD",kind:"app",x:895,y:535,meta:"APPLICATION"},
+        {id:"steam",name:"STEAM",kind:"app",x:320,y:285,meta:"APPLICATION"},
+        {id:"nvidia",name:"NVIDIA APP",kind:"app",x:355,y:590,meta:"APPLICATION"},
+        {id:"terminal",name:"WINDOWS TERMINAL",kind:"app",x:590,y:130,meta:"APPLICATION"}
+      ];
+      let nodes = initialNodes.map(node => ({...node}));
+      let camera = {x:0,y:0,scale:1};
+      let showLinks = true;
+      let activePointer = null;
+      let drag = null;
+      let customCount = 0;
+
+      function el(tag, attrs={}) {
+        const node = document.createElementNS(NS, tag);
+        Object.entries(attrs).forEach(([key,value]) => node.setAttribute(key, value));
+        return node;
+      }
+      function point(event) {
+        const p = svg.createSVGPoint();
+        p.x = event.clientX; p.y = event.clientY;
+        return p.matrixTransform(svg.getScreenCTM().inverse());
+      }
+      function worldPoint(event) {
+        const p = point(event);
+        return {x:(p.x-camera.x)/camera.scale,y:(p.y-camera.y)/camera.scale};
+      }
+      function applyCamera() {
+        cameraGroup.setAttribute("transform","translate("+camera.x+" "+camera.y+") scale("+camera.scale+")");
+      }
+      function draw() {
+        linksGroup.replaceChildren();
+        nodesGroup.replaceChildren();
+
+        if (showLinks) {
+          nodes.filter(node=>node.kind!=="root").forEach((node,index) => {
+            const root = nodes.find(item=>item.id==="system");
+            if (!root) return;
+            const dx=node.x-root.x,dy=node.y-root.y;
+            const length=Math.hypot(dx,dy)||1;
+            const bend=((index%2)===0?1:-1)*Math.min(34,length*.09);
+            const mx=(root.x+node.x)/2-(dy/length)*bend;
+            const my=(root.y+node.y)/2+(dx/length)*bend;
+            linksGroup.append(el("path",{
+              d:"M "+root.x+" "+root.y+" Q "+mx+" "+my+" "+node.x+" "+node.y,
+              fill:"none",stroke:"rgba(126,157,181,.42)","stroke-width":"1.5"
+            }));
+          });
+        }
+
+        nodes.forEach(node => {
+          const root=node.kind==="root";
+          const group=el("g",{"data-node-id":node.id,style:"cursor:grab"});
+          const halo=el("circle",{cx:node.x,cy:node.y,r:root?43:33,fill:root?"url(#rootHalo)":"url(#appHalo)"});
+          const ring=el("circle",{cx:node.x,cy:node.y,r:root?12:9,fill:"none",stroke:root?"rgba(215,185,130,.6)":"rgba(131,180,210,.55)","stroke-width":"1.2"});
+          const star=el("circle",{cx:node.x,cy:node.y,r:root?5.5:4.5,fill:root?"#e1c38f":"#9cc6df",stroke:root?"#f3dfb7":"#d4e6f1","stroke-width":"1"});
+          const label=el("text",{x:node.x,y:node.y+(root?35:29),class:"node-label"});
+          label.textContent=node.name;
+          const meta=el("text",{x:node.x,y:node.y+(root?49:42),class:"node-meta"});
+          meta.textContent=node.meta;
+          group.append(halo,ring,star,label,meta);
+          nodesGroup.append(group);
+        });
+      }
+      function reset() {
+        nodes=initialNodes.map(node=>({...node}));
+        camera={x:0,y:0,scale:1};
+        customCount=0;
+        applyCamera();draw();
+      }
+      svg.addEventListener("pointerdown",event=>{
+        if(event.button!==0) return;
+        const p=point(event);
+        const hit=event.target.closest("[data-node-id]");
+        if(hit) {
+          const node=nodes.find(item=>item.id===hit.getAttribute("data-node-id"));
+          if(node) drag={type:"node",id:node.id,last:worldPoint(event)};
+        } else {
+          drag={type:"pan",last:p};
+          svg.classList.add("panning");
+        }
+        activePointer=event.pointerId;
+        svg.setPointerCapture(event.pointerId);
+      });
+      svg.addEventListener("pointermove",event=>{
+        if(activePointer!==event.pointerId||!drag) return;
+        const p=point(event);
+        if(drag.type==="node") {
+          const world=worldPoint(event);
+          const node=nodes.find(item=>item.id===drag.id);
+          if(node) {
+            node.x+=world.x-drag.last.x;
+            node.y+=world.y-drag.last.y;
+          }
+          drag.last=world;
+        } else {
+          camera.x+=p.x-drag.last.x;
+          camera.y+=p.y-drag.last.y;
+          drag.last=p;
+          applyCamera();
+        }
+        if(drag.type==="node") draw();
+      });
+      function endDrag(event) {
+        if(activePointer===event.pointerId) {
+          drag=null;activePointer=null;svg.classList.remove("panning");
+        }
+      }
+      svg.addEventListener("pointerup",endDrag);
+      svg.addEventListener("pointercancel",endDrag);
+      svg.addEventListener("wheel",event=>{
+        event.preventDefault();
+        const p=point(event);
+        const before={x:(p.x-camera.x)/camera.scale,y:(p.y-camera.y)/camera.scale};
+        const factor=Math.exp(-event.deltaY*.0012);
+        const next=Math.max(.35,Math.min(3.2,camera.scale*factor));
+        camera.scale=next;
+        camera.x=p.x-before.x*next;
+        camera.y=p.y-before.y*next;
+        applyCamera();
+      },{passive:false});
+
+      document.getElementById("add-node").addEventListener("click",()=>{
+        customCount++;
+        const centerX=(600-camera.x)/camera.scale;
+        const centerY=(400-camera.y)/camera.scale;
+        nodes.push({
+          id:"custom-"+customCount,
+          name:"TEST NODE "+customCount,
+          kind:"app",
+          x:centerX+(customCount%3-1)*95,
+          y:centerY+100+Math.floor((customCount-1)/3)*90,
+          meta:"EXPERIMENT"
+        });
+        draw();
+      });
+      document.getElementById("toggle-links").addEventListener("click",event=>{
+        showLinks=!showLinks;
+        event.currentTarget.setAttribute("aria-pressed",String(showLinks));
+        event.currentTarget.textContent=showLinks?"CONNECTORS ON":"CONNECTORS OFF";
+        draw();
+      });
+      document.getElementById("reset").addEventListener("click",reset);
+      applyCamera();draw();
+    })();
+  </script>
+</body>
+</html>
