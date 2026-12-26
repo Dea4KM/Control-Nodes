@@ -1143,12 +1143,13 @@ public sealed partial class MainWindow : Window
 
         while (cursor != startState)
         {
-            if (!previous.TryGetValue(cursor, out cursor))
+            if (!previous.TryGetValue(cursor, out var predecessor))
             {
                 route = Array.Empty<GraphPoint>();
                 return false;
             }
 
+            cursor = predecessor;
             states.Add(cursor);
         }
 
