@@ -12,8 +12,9 @@ namespace ControlNodes;
 
 public sealed partial class MainWindow : Window
 {
-    private const double AppNodeWidth = 292;
-    private const double AppNodeHeight = 72;
+    private const double AppNodeWidth = 365;
+    private const double AppNodeHeight = 90;
+    private const double AppDataNodeWidth = 220;
 
     private readonly Random _layoutRandom = new();
 
@@ -21,6 +22,9 @@ public sealed partial class MainWindow : Window
         Array.Empty<InstalledApplication>();
     private List<ScatterPosition> _positions = new();
     private List<SavedApplicationNode> _layoutHistory = new();
+    private IReadOnlyList<AppDataDirectory> _appDataDirectories = Array.Empty<AppDataDirectory>();
+    private Dictionary<string, ScatterPosition> _appDataPositions = new(StringComparer.OrdinalIgnoreCase);
+    private bool _appDataWasTruncated;
     private double _graphBaseSize = 2400;
     private double _spread = 280;
     private const double MinZoom = 0.35;
@@ -63,9 +67,21 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            // Discovery is always live. Only the node layout is loaded from disk.
-            var scanResult = await Task.Run(SystemScanner.ScanInstalledApplications);
+            // Installed apps and AppData directories are both discovered live.
+            // Only Layer 2 application coordinates are persisted between runs.
+            var scans = await Task.Run(() =>
+            {
+                var applications = SystemScanner.ScanInstalledApplications();
+                var appData = AppDataScanner.Scan(applications.Applications);
+                return (Applications: applications, AppData: appData);
+            });
+
+            var scanResult = scans.Applications;
             var discoveredApplications = scanResult.Applications;
+            _appDataDirectories = scans.AppData.Directories;
+            _appDataWasTruncated = scans.AppData.WasTruncated;
+            BuildAppDataPositions();
+
             var hadNoLayout = _layoutHistory.Count == 0;
             var newNodeCount = ReconcileApplicationLayout(discoveredApplications, hadNoLayout);
 
@@ -97,22 +113,37 @@ public sealed partial class MainWindow : Window
             var launchableCount = _applications.Count(application =>
                 !string.IsNullOrWhiteSpace(application.ExecutablePath));
 
+            var appDataFolderCount = _appDataDirectories.Count(directory => !directory.IsScopeRoot);
+            var appDataSummary =
+                $" AppData folders: {appDataFolderCount} across Local, LocalLow and Roaming." +
+                (_appDataWasTruncated
+                    ? " The 5,000-folder safety limit was reached."
+                    : scans.AppData.InaccessibleDirectories > 0
+                        ? $" {scans.AppData.InaccessibleDirectories} inaccessible folder(s) were skipped."
+                        : string.Empty);
+
             var scanMessage =
                 $"Control Panel entries: {scanResult.VisibleControlPanelEntries}. " +
                 $"Graph nodes: {_applications.Count}. Launchable: {launchableCount}." +
                 unresolvedSummary +
+                appDataSummary +
                 (newNodeCount == 0
-                    ? " Saved node positions were kept."
-                    : $" Added {newNodeCount} new node(s); existing nodes stayed in place.");
+                    ? " Saved Layer 2 positions were kept."
+                    : $" Added {newNodeCount} new app node(s); existing app nodes stayed in place.");
 
             ScanStatus.Text = scanMessage + saveWarning;
-            LayerTwoLabel.Text = $"LAYER 02  ·  INSTALLED APPS  ·  {_applications.Count}";
+            LayerTwoLabel.Text = $"02  INSTALLED APPLICATIONS  ·  {_applications.Count}";
+            LayerThreeLabel.Text =
+                $"03  APPDATA FOLDERS  ·  {appDataFolderCount}" +
+                (_appDataWasTruncated ? " +" : string.Empty);
         }
         catch (Exception ex)
         {
             // Keep the last good graph visible if a live scan fails.
             ScanStatus.Text = $"Scan failed. The saved graph was kept: {ex.Message}";
-            LayerTwoLabel.Text = $"LAYER 02  ·  INSTALLED APPS  ·  {_applications.Count} CACHED";
+            LayerTwoLabel.Text = $"02  INSTALLED APPLICATIONS  ·  {_applications.Count} CACHED";
+            LayerThreeLabel.Text =
+                $"03  APPDATA FOLDERS  ·  {_appDataDirectories.Count(directory => !directory.IsScopeRoot)} CACHED";
         }
         finally
         {
@@ -328,15 +359,23 @@ public sealed partial class MainWindow : Window
     private void UpdateGraphBounds(bool preserveCamera)
     {
         var oldSize = _graphBaseSize;
-        var maxExtent = _positions.Count == 0
+        var applicationExtent = _positions.Count == 0
             ? 320
             : _positions.Max(position =>
                 Math.Max(
                     Math.Abs(position.X) + AppNodeWidth / 2,
                     Math.Abs(position.Y) + AppNodeHeight + 60));
 
+        var appDataExtent = _appDataPositions.Count == 0
+            ? 320
+            : _appDataPositions.Values.Max(position =>
+                Math.Max(
+                    Math.Abs(position.X) + AppDataNodeWidth / 2,
+                    Math.Abs(position.Y) + 60));
+
+        var maxExtent = Math.Max(applicationExtent, appDataExtent);
         _spread = Math.Max(320, maxExtent);
-        _graphBaseSize = Math.Max(2400, Math.Ceiling((maxExtent + 180) * 2 / 100) * 100);
+        _graphBaseSize = Math.Max(2400, Math.Ceiling((maxExtent + 220) * 2 / 100) * 100);
 
         if (preserveCamera && Math.Abs(_graphBaseSize - oldSize) > 0.001)
         {
@@ -435,51 +474,162 @@ public sealed partial class MainWindow : Window
 
         var centerX = _graphBaseSize / 2;
         var centerY = _graphBaseSize / 2;
+        var root = new GraphPoint(centerX, centerY);
 
-        // Labels are measured at their saved positions. Their actual black
-        // backgrounds become obstacles for connector routing.
-        var labelBackgrounds = _applications
+        var appLabelBackgrounds = _applications
             .Select(CreateApplicationLabel)
             .ToList();
-        var labelObstacles = labelBackgrounds
-            .Select((label, index) => new LabelObstacle(
-                centerX + _positions[index].X - label.DesiredSize.Width / 2,
-                centerY + _positions[index].Y + 12,
-                centerX + _positions[index].X + label.DesiredSize.Width / 2,
-                centerY + _positions[index].Y + 12 + label.DesiredSize.Height))
-            .ToList();
+        var appDataLabelBackgrounds = _appDataDirectories
+            .ToDictionary(directory => directory.Id, CreateAppDataLabel,
+                StringComparer.OrdinalIgnoreCase);
 
-        var root = new GraphPoint(centerX, centerY);
-        var waypointMarkers = new List<GraphPoint>();
+        // Obstacles use the measured black background dimensions, not the
+        // invisible positioning hosts surrounding each label.
+        var labelObstacles = new Dictionary<string, LabelObstacle>(
+            StringComparer.OrdinalIgnoreCase);
 
-        // Keep every stored node coordinate. Each connection gets its own
-        // organic route and may pass through subtle intermediate star points.
         for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
         {
-            var endpoint = new GraphPoint(
-                centerX + _positions[i].X,
-                centerY + _positions[i].Y);
+            var applicationId = ApplicationLayoutStore.GetStableId(_applications[i]);
+            var label = appLabelBackgrounds[i];
+            var labelTop = centerY + _positions[i].Y + 15;
+            labelObstacles[applicationId] = new LabelObstacle(
+                centerX + _positions[i].X - label.DesiredSize.Width / 2,
+                labelTop,
+                centerX + _positions[i].X + label.DesiredSize.Width / 2,
+                labelTop + label.DesiredSize.Height);
+        }
 
-            var obstacles = labelObstacles
-                .Where((_, obstacleIndex) => obstacleIndex != i)
-                .Select(obstacle => obstacle.Inflate(18))
+        foreach (var directory in _appDataDirectories)
+        {
+            if (!_appDataPositions.TryGetValue(directory.Id, out var position))
+                continue;
+
+            var label = appDataLabelBackgrounds[directory.Id];
+            var labelTop = centerY + position.Y + 10;
+            labelObstacles[directory.Id] = new LabelObstacle(
+                centerX + position.X - label.DesiredSize.Width / 2,
+                labelTop,
+                centerX + position.X + label.DesiredSize.Width / 2,
+                labelTop + label.DesiredSize.Height);
+        }
+
+        var waypointMarkers = new List<GraphPoint>();
+        var routeIndex = 0;
+
+        void AddConnector(
+            GraphPoint start,
+            GraphPoint end,
+            string? sourceId,
+            string? targetId,
+            bool showWaypoint)
+        {
+            var margin = 180.0;
+            var minX = Math.Min(start.X, end.X) - margin;
+            var maxX = Math.Max(start.X, end.X) + margin;
+            var minY = Math.Min(start.Y, end.Y) - margin;
+            var maxY = Math.Max(start.Y, end.Y) + margin;
+
+            var nearbyObstacles = labelObstacles
+                .Where(pair =>
+                    !string.Equals(pair.Key, sourceId, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(pair.Key, targetId, StringComparison.OrdinalIgnoreCase) &&
+                    pair.Value.Right >= minX &&
+                    pair.Value.Left <= maxX &&
+                    pair.Value.Bottom >= minY &&
+                    pair.Value.Top <= maxY)
+                .Select(pair => pair.Value.Inflate(16))
                 .ToList();
 
-            var route = FindConstellationRoute(root, endpoint, obstacles, i);
+            var route = FindConstellationRoute(start, end, nearbyObstacles, routeIndex++);
             var geometry = CreateConnectorGeometry(route, out var routeMarkers);
-            waypointMarkers.AddRange(routeMarkers);
+            if (showWaypoint)
+                waypointMarkers.AddRange(routeMarkers);
 
             var connector = new Microsoft.UI.Xaml.Shapes.Path
             {
                 Data = geometry,
-                Stroke = new SolidColorBrush(Color.FromArgb(100, 105, 117, 132)),
-                StrokeThickness = 1.15
+                Stroke = new SolidColorBrush(Color.FromArgb(92, 105, 117, 132)),
+                StrokeThickness = 1.1
             };
             GraphCanvas.Children.Add(connector);
         }
 
-        // Tiny intermediate points give the connections a constellation-like
-        // character without turning them into extra application nodes.
+        // Layer 2: installed applications remain attached to the System node.
+        for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
+        {
+            var applicationId = ApplicationLayoutStore.GetStableId(_applications[i]);
+            AddConnector(
+                root,
+                new GraphPoint(centerX + _positions[i].X, centerY + _positions[i].Y),
+                null,
+                applicationId,
+                true);
+        }
+
+        var directoryPositions = _appDataPositions.ToDictionary(
+            pair => pair.Key,
+            pair => new GraphPoint(centerX + pair.Value.X, centerY + pair.Value.Y),
+            StringComparer.OrdinalIgnoreCase);
+
+        // Layer 3 root groups: Local, LocalLow and Roaming.
+        foreach (var directory in _appDataDirectories.Where(item => item.IsScopeRoot))
+        {
+            if (!directoryPositions.TryGetValue(directory.Id, out var endpoint))
+                continue;
+
+            AddConnector(root, endpoint, null, directory.Id, true);
+        }
+
+        // Every discovered directory is connected to its real parent directory.
+        foreach (var directory in _appDataDirectories.Where(item => item.ParentId is not null))
+        {
+            if (!directoryPositions.TryGetValue(directory.Id, out var endpoint) ||
+                !directoryPositions.TryGetValue(directory.ParentId!, out var parent))
+            {
+                continue;
+            }
+
+            AddConnector(
+                parent,
+                endpoint,
+                directory.ParentId,
+                directory.Id,
+                directory.Depth <= 2);
+        }
+
+        // Only folders with a defensible name/path match get a direct Layer 2
+        // relationship. Other folders remain connected through their parent tree.
+        var applicationPositions = _applications
+            .Select((application, index) => new
+            {
+                Id = ApplicationLayoutStore.GetStableId(application),
+                Position = index < _positions.Count
+                    ? new GraphPoint(centerX + _positions[index].X, centerY + _positions[index].Y)
+                    : root
+            })
+            .ToDictionary(item => item.Id, item => item.Position, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var directory in _appDataDirectories)
+        {
+            if (!directoryPositions.TryGetValue(directory.Id, out var directoryPosition))
+                continue;
+
+            foreach (var applicationId in directory.RelatedApplicationIds)
+            {
+                if (!applicationPositions.TryGetValue(applicationId, out var applicationPosition))
+                    continue;
+
+                AddConnector(
+                    applicationPosition,
+                    directoryPosition,
+                    applicationId,
+                    directory.Id,
+                    true);
+            }
+        }
+
+        // Render intermediate route points first, beneath all graph nodes.
         foreach (var marker in waypointMarkers)
         {
             var waypoint = new Ellipse
@@ -493,10 +643,24 @@ public sealed partial class MainWindow : Window
             GraphCanvas.Children.Add(waypoint);
         }
 
+        // Layer 3 folder points and labels.
+        foreach (var directory in _appDataDirectories)
+        {
+            if (!directoryPositions.TryGetValue(directory.Id, out var position))
+                continue;
+
+            DrawAppDataNode(
+                directory,
+                appDataLabelBackgrounds[directory.Id],
+                position.X,
+                position.Y);
+        }
+
+        // Layer 2 installed application points and labels, now 25% larger.
         for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
         {
             DrawApplicationNode(
-                labelBackgrounds[i],
+                appLabelBackgrounds[i],
                 centerX + _positions[i].X,
                 centerY + _positions[i].Y);
         }
@@ -508,6 +672,80 @@ public sealed partial class MainWindow : Window
             CenterGraph();
         else
             GraphScrollViewer.UpdateLayout();
+    }
+
+    private void BuildAppDataPositions()
+    {
+        _appDataPositions = new Dictionary<string, ScatterPosition>(
+            StringComparer.OrdinalIgnoreCase);
+
+        var roots = _appDataDirectories
+            .Where(directory => directory.IsScopeRoot)
+            .OrderBy(directory => directory.Scope, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var root in roots)
+        {
+            var anchor = root.Scope switch
+            {
+                "Local" => new ScatterPosition(-900, -680),
+                "LocalLow" => new ScatterPosition(900, -680),
+                "Roaming" => new ScatterPosition(0, 980),
+                _ => new ScatterPosition(0, -900)
+            };
+            _appDataPositions[root.Id] = anchor;
+        }
+
+        var childrenByParent = _appDataDirectories
+            .Where(directory => directory.ParentId is not null)
+            .GroupBy(directory => directory.ParentId!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                group => group.Key,
+                group => group.OrderBy(directory => directory.Name, StringComparer.OrdinalIgnoreCase).ToList(),
+                StringComparer.OrdinalIgnoreCase);
+
+        var pending = new Queue<AppDataDirectory>(roots);
+        const double goldenAngle = 2.399963229728653;
+
+        while (pending.Count > 0)
+        {
+            var parent = pending.Dequeue();
+            if (!_appDataPositions.TryGetValue(parent.Id, out var parentPosition) ||
+                !childrenByParent.TryGetValue(parent.Id, out var children))
+            {
+                continue;
+            }
+
+            var angleOffset = GetStableAngle(parent.Id);
+            for (var i = 0; i < children.Count; i++)
+            {
+                var child = children[i];
+                var angle = angleOffset + i * goldenAngle;
+                var radius = parent.IsScopeRoot
+                    ? 300 + Math.Sqrt(i) * 76
+                    : 132 + Math.Sqrt(i) * 48;
+
+                var candidate = new ScatterPosition(
+                    parentPosition.X + Math.Cos(angle) * radius,
+                    parentPosition.Y + Math.Sin(angle) * radius);
+
+                _appDataPositions[child.Id] = candidate;
+                pending.Enqueue(child);
+            }
+        }
+    }
+
+    private static double GetStableAngle(string value)
+    {
+        // FNV-1a gives a stable branch orientation across application launches.
+        uint hash = 2166136261;
+        foreach (var character in value)
+        {
+            hash ^= character;
+            hash *= 16777619;
+        }
+
+        return hash / (double)uint.MaxValue * Math.PI * 2;
     }
 
     private List<ScatterPosition> CreateScatterPositions(int count, out double spread)
@@ -835,7 +1073,7 @@ public sealed partial class MainWindow : Window
         {
             Text = application.DisplayName,
             MaxWidth = AppNodeWidth - 16,
-            FontSize = 11,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = Brush(229, 228, 222),
             TextWrapping = TextWrapping.Wrap
@@ -847,7 +1085,7 @@ public sealed partial class MainWindow : Window
             {
                 Text = application.Publisher,
                 MaxWidth = AppNodeWidth - 16,
-                FontSize = 9,
+                FontSize = 11,
                 Foreground = Brush(143, 153, 165),
                 TextWrapping = TextWrapping.Wrap
             });
@@ -859,7 +1097,7 @@ public sealed partial class MainWindow : Window
             {
                 Text = "INSTALLED ENTRY  ·  NO DIRECT LAUNCHER",
                 MaxWidth = AppNodeWidth - 16,
-                FontSize = 8,
+                FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brush(190, 155, 105),
                 TextWrapping = TextWrapping.Wrap
@@ -869,8 +1107,8 @@ public sealed partial class MainWindow : Window
         var labelBackground = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0)),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(7, 5, 7, 5),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(9, 6.25, 9, 6.25),
             HorizontalAlignment = HorizontalAlignment.Center,
             Child = details
         };
@@ -894,26 +1132,26 @@ public sealed partial class MainWindow : Window
         // Luminous point with a floating text label; no application card.
         var halo = new Ellipse
         {
-            Width = 24,
-            Height = 24,
+            Width = 30,
+            Height = 30,
             Fill = new SolidColorBrush(Color.FromArgb(20, 214, 183, 122)),
             Stroke = new SolidColorBrush(Color.FromArgb(95, 214, 183, 122)),
-            StrokeThickness = 1
+            StrokeThickness = 1.25
         };
-        Canvas.SetLeft(halo, centerX - 12);
-        Canvas.SetTop(halo, centerY - 12);
+        Canvas.SetLeft(halo, centerX - 15);
+        Canvas.SetTop(halo, centerY - 15);
         GraphCanvas.Children.Add(halo);
 
         var star = new Ellipse
         {
-            Width = 8,
-            Height = 8,
+            Width = 10,
+            Height = 10,
             Fill = Brush(224, 192, 137),
             Stroke = Brush(244, 227, 194),
-            StrokeThickness = 1
+            StrokeThickness = 1.25
         };
-        Canvas.SetLeft(star, centerX - 4);
-        Canvas.SetTop(star, centerY - 4);
+        Canvas.SetLeft(star, centerX - 5);
+        Canvas.SetTop(star, centerY - 5);
         GraphCanvas.Children.Add(star);
 
         // The invisible host keeps every label centered on its node point;
@@ -924,7 +1162,99 @@ public sealed partial class MainWindow : Window
         };
         label.Children.Add(labelBackground);
         Canvas.SetLeft(label, centerX - AppNodeWidth / 2);
-        Canvas.SetTop(label, centerY + 12);
+        Canvas.SetTop(label, centerY + 15);
+        GraphCanvas.Children.Add(label);
+    }
+
+    private Border CreateAppDataLabel(AppDataDirectory directory)
+    {
+        var details = new StackPanel
+        {
+            Spacing = 1
+        };
+
+        details.Children.Add(new TextBlock
+        {
+            Text = directory.Name,
+            MaxWidth = AppDataNodeWidth - 14,
+            FontSize = directory.IsScopeRoot ? 10 : 9,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brush(194, 211, 221),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        details.Children.Add(new TextBlock
+        {
+            Text = directory.IsScopeRoot
+                ? "APPDATA AREA"
+                : $"{directory.Scope.ToUpperInvariant()}  ·  FOLDER",
+            MaxWidth = AppDataNodeWidth - 14,
+            FontSize = 7,
+            Foreground = Brush(119, 151, 171),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var label = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0)),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 4, 6, 4),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = details
+        };
+
+        ToolTipService.SetToolTip(label, directory.FullPath);
+        label.Measure(new Windows.Foundation.Size(
+            AppDataNodeWidth,
+            double.PositiveInfinity));
+
+        return label;
+    }
+
+    private void DrawAppDataNode(
+        AppDataDirectory directory,
+        Border labelBackground,
+        double centerX,
+        double centerY)
+    {
+        var isRoot = directory.IsScopeRoot;
+        var haloSize = isRoot ? 20.0 : 14.0;
+        var starSize = isRoot ? 7.0 : 5.0;
+        var halo = new Ellipse
+        {
+            Width = haloSize,
+            Height = haloSize,
+            Fill = new SolidColorBrush(Color.FromArgb(
+                isRoot ? (byte)28 : (byte)16,
+                126, 177, 205)),
+            Stroke = new SolidColorBrush(Color.FromArgb(
+                isRoot ? (byte)150 : (byte)85,
+                126, 177, 205)),
+            StrokeThickness = 1
+        };
+        Canvas.SetLeft(halo, centerX - haloSize / 2);
+        Canvas.SetTop(halo, centerY - haloSize / 2);
+        GraphCanvas.Children.Add(halo);
+
+        var star = new Ellipse
+        {
+            Width = starSize,
+            Height = starSize,
+            Fill = Brush(145, 190, 211),
+            Stroke = Brush(205, 225, 235),
+            StrokeThickness = 0.8
+        };
+        Canvas.SetLeft(star, centerX - starSize / 2);
+        Canvas.SetTop(star, centerY - starSize / 2);
+        GraphCanvas.Children.Add(star);
+
+        var label = new Grid
+        {
+            Width = AppDataNodeWidth
+        };
+        label.Children.Add(labelBackground);
+        Canvas.SetLeft(label, centerX - AppDataNodeWidth / 2);
+        Canvas.SetTop(label, centerY + 10);
         GraphCanvas.Children.Add(label);
     }
 
