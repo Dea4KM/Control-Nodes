@@ -469,7 +469,7 @@ public sealed partial class MainWindow : Window
             var geometry = CreateConnectorGeometry(route, out var routeMarkers);
             waypointMarkers.AddRange(routeMarkers);
 
-            var connector = new Path
+            var connector = new Microsoft.UI.Xaml.Shapes.Path
             {
                 Data = geometry,
                 Stroke = new SolidColorBrush(Color.FromArgb(100, 105, 117, 132)),
