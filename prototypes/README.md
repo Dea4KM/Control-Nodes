@@ -6,7 +6,7 @@ This is an isolated browser prototype. It does not change or get loaded by the W
 
 1. Pull the latest `main` branch.
 2. Open the repository folder in File Explorer.
-3. Open `prototypes/zoom-lab.html directly in a browser. No Visual Studio build is required.
+3. Open `prototypes/zoom-lab.html` directly in a browser. No Visual Studio build is required.
 
 ## Controls
 
