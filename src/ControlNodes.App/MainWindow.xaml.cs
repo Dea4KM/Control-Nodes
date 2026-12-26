@@ -744,69 +744,40 @@ public sealed partial class MainWindow : Window
         if (applicationIndex < 0)
             return;
 
-        var directoriesById = _appDataDirectories.ToDictionary(
-            directory => directory.Id,
-            StringComparer.OrdinalIgnoreCase);
-
-        // Only a scope with a real scanner match for this application may appear.
-        // RelatedApplicationIds is assigned by AppDataScanner to the strongest
-        // directory match per application and scope.
-        var matchedDirectories = _appDataDirectories
+        // A scope is eligible only when the scanner found at least one folder
+        // actually matched to this application inside that scope.
+        var matchingScopes = _appDataDirectories
             .Where(directory =>
                 !directory.IsScopeRoot &&
-                directory.RelatedApplicationIds.Any(id =>
-                    string.Equals(id, _focusedApplicationId, StringComparison.OrdinalIgnoreCase)))
-            .ToArray();
-
-        if (matchedDirectories.Length == 0)
-            return;
-
-        var matchedScopes = matchedDirectories
+                directory.RelatedApplicationIds.Contains(
+                    _focusedApplicationId,
+                    StringComparer.OrdinalIgnoreCase))
             .Select(directory => directory.Scope)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // Keep only the route from the AppData scope root to each matched folder,
-        // plus the descendants below the matched folder. Unrelated sibling trees
-        // do not get shown as if they belonged to this application.
-        var relevantDirectoryIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (matchingScopes.Count == 0)
+            return;
 
-        foreach (var matchedDirectory in matchedDirectories)
+        var applicationPosition = _positions[applicationIndex];
+        var applicationAngle = Math.Atan2(applicationPosition.Y, applicationPosition.X);
+
+        // Reserve every Layer 2 label before placing AppData. Folding or opening
+        // folders never modifies the application positions or their identities.
+        var occupiedBounds = new List<AppDataNodeBounds>();
+        for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
         {
-            var ancestor = matchedDirectory;
-            while (true)
-            {
-                relevantDirectoryIds.Add(ancestor.Id);
-
-                if (ancestor.ParentId is null ||
-                    !directoriesById.TryGetValue(ancestor.ParentId, out ancestor!))
-                {
-                    break;
-                }
-            }
-
-            var pending = new Stack<AppDataDirectory>();
-            pending.Push(matchedDirectory);
-
-            while (pending.Count > 0)
-            {
-                var pendingDirectory = pending.Pop();
-                relevantDirectoryIds.Add(pendingDirectory.Id);
-
-                if (!_appDataChildrenByParent.TryGetValue(
-                    pendingDirectory.Id, out var descendants))
-                {
-                    continue;
-                }
-
-                foreach (var descendant in descendants)
-                    pending.Push(descendant);
-            }
+            var position = _positions[i];
+            occupiedBounds.Add(new AppDataNodeBounds(
+                position.X - AppNodeWidth / 2 - 14,
+                position.Y - 18,
+                position.X + AppNodeWidth / 2 + 14,
+                position.Y + 160));
         }
 
         var roots = _appDataDirectories
             .Where(directory =>
                 directory.IsScopeRoot &&
-                matchedScopes.Contains(directory.Scope))
+                matchingScopes.Contains(directory.Scope))
             .OrderBy(directory => directory.Scope switch
             {
                 "Local" => 0,
@@ -816,57 +787,26 @@ public sealed partial class MainWindow : Window
             })
             .ToArray();
 
-        // Layer 3 starts by continuing outward from the application's existing
-        // System-to-app direction. Saved Layer 2 positions are read-only here.
-        var applicationPosition = _positions[applicationIndex];
-        var applicationAngle = Math.Atan2(applicationPosition.Y, applicationPosition.X);
-        var outwardX = Math.Cos(applicationAngle);
-        var outwardY = Math.Sin(applicationAngle);
-        var sidewaysX = -outwardY;
-        var sidewaysY = outwardX;
-
-        // Scope labels use a spaced row rather than a tight three-point fan.
-        // This keeps their 220px labels clear even when all three scopes match.
-        var rootSpacing = GetAppDataSiblingSpacing(roots);
-        var rootForwardDistance = 405.0;
-        var rootPositions = new ScatterPosition[roots.Length];
-
-        while (true)
+        const double rootDistance = 405;
+        for (var i = 0; i < roots.Length; i++)
         {
-            var occupied = _appDataPositions.ToArray();
-            var rowIsClear = true;
+            var rootOffset = (i - (roots.Length - 1) / 2.0) * 0.30;
+            var preferredLateral = Math.Tan(rootOffset) * rootDistance;
+            var position = FindAppDataNodePosition(
+                applicationPosition,
+                applicationAngle,
+                rootDistance,
+                preferredLateral,
+                roots[i].Id,
+                occupiedBounds);
 
-            for (var i = 0; i < roots.Length; i++)
-            {
-                var lateralOffset = (i - (roots.Length - 1) / 2.0) * rootSpacing;
-                var stableJitter = (GetStableAngle(roots[i].Id) / (Math.PI * 2) - 0.5) * 10;
-                var position = new ScatterPosition(
-                    applicationPosition.X + outwardX * rootForwardDistance +
-                        sidewaysX * (lateralOffset + stableJitter),
-                    applicationPosition.Y + outwardY * rootForwardDistance +
-                        sidewaysY * (lateralOffset + stableJitter));
-
-                rootPositions[i] = position;
-                if (!IsAppDataPositionAvailable(
-                    roots[i], position, occupied, directoriesById))
-                {
-                    rowIsClear = false;
-                    break;
-                }
-            }
-
-            if (rowIsClear)
-                break;
-
-            rootForwardDistance += 120;
+            _appDataPositions[roots[i].Id] = position;
+            occupiedBounds.Add(GetAppDataNodeBounds(position));
         }
 
         var visibleIds = new HashSet<string>(
             roots.Select(directory => directory.Id),
             StringComparer.OrdinalIgnoreCase);
-
-        for (var i = 0; i < roots.Length; i++)
-            _appDataPositions[roots[i].Id] = rootPositions[i];
 
         if (_focusedAppDataDirectoryId is null)
         {
@@ -874,18 +814,19 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (!directoriesById.TryGetValue(
-            _focusedAppDataDirectoryId,
-            out var focusedDirectory) ||
-            !relevantDirectoryIds.Contains(focusedDirectory.Id))
+        var directoriesById = _appDataDirectories.ToDictionary(
+            directory => directory.Id,
+            StringComparer.OrdinalIgnoreCase);
+        if (!directoriesById.TryGetValue(_focusedAppDataDirectoryId, out var focusedDirectory))
         {
             _focusedAppDataDirectoryId = null;
             _visibleAppDataDirectories = roots;
             return;
         }
 
-        // Keep the entire ancestry visible while expanding only the selected
-        // folder's next level. Every generation fans forward, away from System.
+        // Keep the full ancestry visible while expanding only the selected
+        // folder's next level. Sibling placement checks the real node bounds,
+        // not connector routes, and always advances in the outward direction.
         var ancestry = new List<AppDataDirectory>();
         var current = focusedDirectory;
         while (true)
@@ -902,89 +843,102 @@ public sealed partial class MainWindow : Window
         foreach (var parent in ancestry)
         {
             if (!_appDataPositions.TryGetValue(parent.Id, out var parentPosition) ||
-                !_appDataChildrenByParent.TryGetValue(parent.Id, out var allChildren))
+                !_appDataChildrenByParent.TryGetValue(parent.Id, out var children))
             {
                 continue;
             }
 
-            var children = allChildren
-                .Where(child => relevantDirectoryIds.Contains(child.Id))
-                .ToArray();
-
-            if (children.Length == 0)
-                continue;
-
-            var spacing = GetAppDataSiblingSpacing(children);
-            var columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(children.Length)));
             var outwardAngle = Math.Atan2(parentPosition.Y, parentPosition.X);
-            var childOutwardX = Math.Cos(outwardAngle);
-            var childOutwardY = Math.Sin(outwardAngle);
-            var childSidewaysX = -childOutwardY;
-            var childSidewaysY = childOutwardX;
-            var nextRowForwardDistance = 300.0;
+            var baseDistance = parent.IsScopeRoot ? 275.0 : 225.0;
 
-            for (var rowStart = 0; rowStart < children.Length; rowStart += columns)
+            for (var i = 0; i < children.Count; i++)
             {
-                var rowCount = Math.Min(columns, children.Length - rowStart);
-                var rowForwardDistance = nextRowForwardDistance;
-                var rowPositions = new ScatterPosition[rowCount];
+                var child = children[i];
+                var fanOffset = GetOutwardFanOffset(child.Id, i, children.Count);
+                var preferredLateral = Math.Tan(fanOffset) * baseDistance;
+                var position = FindAppDataNodePosition(
+                    parentPosition,
+                    outwardAngle,
+                    baseDistance + Math.Sqrt(i) * 12,
+                    preferredLateral,
+                    child.Id,
+                    occupiedBounds);
 
-                // Rows move forward together if any label would overlap an
-                // ancestor, another scope, an installed app, or the System label.
-                // Equal spacing within a row prevents siblings from colliding
-                // with one another, even for large child counts.
-                while (true)
-                {
-                    var occupied = _appDataPositions.ToArray();
-                    var rowIsClear = true;
-
-                    for (var column = 0; column < rowCount; column++)
-                    {
-                        var child = children[rowStart + column];
-                        var stableJitter = GetStableAngle(child.Id);
-                        var lateralJitter = (stableJitter / (Math.PI * 2) - 0.5) * 10;
-                        var forwardJitter = Math.Sin(stableJitter) * 6;
-                        var lateralOffset =
-                            (column - (rowCount - 1) / 2.0) * spacing + lateralJitter;
-                        var forwardOffset = rowForwardDistance + forwardJitter;
-
-                        var position = new ScatterPosition(
-                            parentPosition.X + childOutwardX * forwardOffset +
-                                childSidewaysX * lateralOffset,
-                            parentPosition.Y + childOutwardY * forwardOffset +
-                                childSidewaysY * lateralOffset);
-
-                        rowPositions[column] = position;
-                        if (!IsAppDataPositionAvailable(
-                            child, position, occupied, directoriesById))
-                        {
-                            rowIsClear = false;
-                            break;
-                        }
-                    }
-
-                    if (rowIsClear)
-                        break;
-
-                    rowForwardDistance += 120;
-                }
-
-                for (var column = 0; column < rowCount; column++)
-                {
-                    var child = children[rowStart + column];
-                    _appDataPositions[child.Id] = rowPositions[column];
-                    visibleIds.Add(child.Id);
-                }
-
-                // Keep at least one full collision-safe row of separation after
-                // any outward adjustment made to clear existing labels.
-                nextRowForwardDistance = rowForwardDistance + spacing;
+                _appDataPositions[child.Id] = position;
+                occupiedBounds.Add(GetAppDataNodeBounds(position));
+                visibleIds.Add(child.Id);
             }
         }
 
         _visibleAppDataDirectories = _appDataDirectories
             .Where(directory => visibleIds.Contains(directory.Id))
             .ToArray();
+    }
+
+    private static AppDataNodeBounds GetAppDataNodeBounds(ScatterPosition position)
+    {
+        // Includes the star plus the full 220px label host with conservative
+        // vertical padding for long folder names that wrap onto several lines.
+        return new AppDataNodeBounds(
+            position.X - AppDataNodeWidth / 2 - 8,
+            position.Y - 16,
+            position.X + AppDataNodeWidth / 2 + 8,
+            position.Y + 96);
+    }
+
+    private static ScatterPosition FindAppDataNodePosition(
+        ScatterPosition parentPosition,
+        double outwardAngle,
+        double preferredForwardDistance,
+        double preferredLateralDistance,
+        string nodeId,
+        IReadOnlyList<AppDataNodeBounds> occupiedBounds)
+    {
+        var outwardX = Math.Cos(outwardAngle);
+        var outwardY = Math.Sin(outwardAngle);
+        var tangentX = -outwardY;
+        var tangentY = outwardX;
+        var stableNudge = (GetStableAngle(nodeId) / (Math.PI * 2) - 0.5) * 18;
+        int[] sideSlots = [0, -1, 1, -2, 2];
+
+        bool IsAvailable(ScatterPosition candidate)
+        {
+            var paddedBounds = GetAppDataNodeBounds(candidate).Inflate(12);
+            return !occupiedBounds.Any(existing => paddedBounds.Intersects(existing));
+        }
+
+        // Five lateral slots form a compact row. Additional rows move farther
+        // outward, so dense folders spread instead of piling onto one another.
+        // Every candidate has a positive forward projection from its parent.
+        for (var attempt = 0; attempt < 500; attempt++)
+        {
+            var row = attempt / sideSlots.Length;
+            var sideSlot = sideSlots[attempt % sideSlots.Length];
+            var forward = preferredForwardDistance + row * 122;
+            var lateral = preferredLateralDistance + sideSlot * 272 + stableNudge;
+
+            var candidate = new ScatterPosition(
+                parentPosition.X + outwardX * forward + tangentX * lateral,
+                parentPosition.Y + outwardY * forward + tangentY * lateral);
+
+            if (IsAvailable(candidate))
+                return candidate;
+        }
+
+        // Extremely dense fallback: preserve outward direction and keep moving
+        // forward until a free label rectangle is found.
+        var fallbackForward = preferredForwardDistance + 500 * 122 / sideSlots.Length;
+        while (true)
+        {
+            var candidate = new ScatterPosition(
+                parentPosition.X + outwardX * fallbackForward + tangentX * (preferredLateralDistance + stableNudge),
+                parentPosition.Y + outwardY * fallbackForward + tangentY * (preferredLateralDistance + stableNudge));
+
+            if (IsAvailable(candidate))
+                return candidate;
+
+            fallbackForward += 140;
+        }
     }
 
     private void UpdateProgressiveExpansion(bool allowFocusChange = true)
@@ -1049,8 +1003,8 @@ public sealed partial class MainWindow : Window
 
             if (!string.IsNullOrWhiteSpace(nextApplicationId))
             {
-                // New app focus means its three roots must exist before testing
-                // which folder is nearest to the camera/pointer.
+                // New app focus builds only scope roots that contain a folder
+                // matched to this application before testing folder focus.
                 if (!string.Equals(
                     nextApplicationId,
                     previousApplicationId,
@@ -1308,6 +1262,25 @@ public sealed partial class MainWindow : Window
 
     private readonly record struct ScatterPosition(double X, double Y);
 
+    private readonly record struct AppDataNodeBounds(
+        double Left,
+        double Top,
+        double Right,
+        double Bottom)
+    {
+        public AppDataNodeBounds Inflate(double amount) => new(
+            Left - amount,
+            Top - amount,
+            Right + amount,
+            Bottom + amount);
+
+        public bool Intersects(AppDataNodeBounds other) =>
+            Left < other.Right &&
+            Right > other.Left &&
+            Top < other.Bottom &&
+            Bottom > other.Top;
+    }
+
     private void GraphScrollViewer_PointerWheelChanged(
         object sender,
         PointerRoutedEventArgs e)
@@ -1516,9 +1489,20 @@ public sealed partial class MainWindow : Window
 
     private void FoldAppDataButton_Click(object sender, RoutedEventArgs e)
     {
-        // Explicitly collapse AppData without changing the current camera view.
+        // Folding only clears the active expansion selection. It never changes
+        // application names, stable IDs, saved Layer 2 positions, or layout data.
+        if (_focusedApplicationId is null && _focusedAppDataDirectoryId is null)
+            return;
+
+        var hadVisibleAppData = _visibleAppDataDirectories.Count > 0;
         _focusedApplicationId = null;
         _focusedAppDataDirectoryId = null;
+
+        // If this application had no matching folders, there is nothing to
+        // redraw; avoid rebuilding the existing application labels needlessly.
+        if (!hadVisibleAppData)
+            return;
+
         BuildVisibleAppDataLayout();
         UpdateGraphBounds(preserveCamera: true);
         DrawGraph(centerView: false);
