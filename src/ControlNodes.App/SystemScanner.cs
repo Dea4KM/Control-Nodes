@@ -8,7 +8,8 @@ internal sealed record InstalledApplication(
     string DisplayName,
     string? Publisher,
     string? Version,
-    string ExecutablePath);
+    string? ExecutablePath,
+    string RegistryIdentity);
 
 internal sealed record ApplicationScanResult(
     IReadOnlyList<InstalledApplication> Applications,
@@ -33,16 +34,13 @@ internal static class SystemScanner
 
     public static ApplicationScanResult ScanInstalledApplications()
     {
-        // Several distinct Control Panel entries can share the same icon executable.
-        // Deduplicate by program identity, not by executable path.
+        // Inventory is based on visible Programs and Features registry records.
+        // A missing executable is launch metadata, not a reason to discard the app.
         var applicationsByIdentity = new Dictionary<string, InstalledApplication>(
             StringComparer.OrdinalIgnoreCase);
         var startMenuTargets = BuildStartMenuTargetIndex();
-        var visibleEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var unresolvedTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        // These are the registry locations used by Programs and Features.
-        // They are read from Windows each time the user presses Scan.
         foreach (var (hive, view) in RegistryLocations)
         {
             ScanRegistryLocation(
@@ -50,18 +48,20 @@ internal static class SystemScanner
                 view,
                 startMenuTargets,
                 applicationsByIdentity,
-                visibleEntries,
                 unresolvedTargets);
         }
 
         var applications = applicationsByIdentity.Values
             .OrderBy(application => application.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(application => application.Publisher, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
 
         return new ApplicationScanResult(
             applications,
-            visibleEntries.Count,
-            unresolvedTargets.Values.OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToArray());
+            applications.Length,
+            unresolvedTargets.Values
+                .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
+                .ToArray());
     }
 
     private static void ScanRegistryLocation(
@@ -69,7 +69,6 @@ internal static class SystemScanner
         RegistryView view,
         IReadOnlyDictionary<string, string> startMenuTargets,
         IDictionary<string, InstalledApplication> results,
-        ISet<string> visibleEntries,
         IDictionary<string, string> unresolvedTargets)
     {
         try
@@ -92,6 +91,8 @@ internal static class SystemScanner
                     if (string.IsNullOrWhiteSpace(displayName))
                         continue;
 
+                    // These flags are the Windows convention for hiding installer
+                    // internals and child components from Programs and Features.
                     if (IsTrue(appKey.GetValue("SystemComponent")) ||
                         IsTrue(appKey.GetValue("NoDisplay")) ||
                         !string.IsNullOrWhiteSpace(Convert.ToString(appKey.GetValue("ParentKeyName"))))
@@ -109,30 +110,28 @@ internal static class SystemScanner
 
                     var publisher = Convert.ToString(appKey.GetValue("Publisher"))?.Trim();
                     var version = Convert.ToString(appKey.GetValue("DisplayVersion"))?.Trim();
-                    var identity = CreateEntryIdentity(displayName, publisher);
-                    visibleEntries.Add(identity);
+                    var registryIdentity = CreateRegistryIdentity(hive, view, subKeyName);
 
                     var executablePath = ResolveDisplayIcon(
                         Convert.ToString(appKey.GetValue("DisplayIcon")));
 
-                    // Many Programs and Features entries use a non-launchable icon
-                    // resource. In that case, resolve the matching Start Menu shortcut.
-                    if (executablePath is null)
-                    {
-                        executablePath = ResolveStartMenuTarget(displayName, startMenuTargets);
-                    }
-
-                    // Keep the entry visible only when a real launchable executable is found.
-                    if (executablePath is null)
-                    {
-                        unresolvedTargets.TryAdd(identity, displayName);
-                        continue;
-                    }
+                    // Prefer a verified Start Menu launcher when DisplayIcon is not
+                    // itself an executable. This does not affect whether the node exists.
+                    executablePath ??= ResolveStartMenuTarget(displayName, startMenuTargets);
 
                     results.TryAdd(
-                        identity,
-                        new InstalledApplication(displayName, publisher, version, executablePath));
-                    unresolvedTargets.Remove(identity);
+                        registryIdentity,
+                        new InstalledApplication(
+                            displayName,
+                            publisher,
+                            version,
+                            executablePath,
+                            registryIdentity));
+
+                    if (executablePath is null)
+                        unresolvedTargets.TryAdd(registryIdentity, displayName);
+                    else
+                        unresolvedTargets.Remove(registryIdentity);
                 }
                 catch
                 {
@@ -144,6 +143,16 @@ internal static class SystemScanner
         {
             // Some registry hives or views may be unavailable; scan the remaining locations.
         }
+    }
+
+    private static string CreateRegistryIdentity(
+        RegistryHive hive,
+        RegistryView view,
+        string subKeyName)
+    {
+        // Registry subkey names (including MSI product codes) are stable across
+        // launches and distinguish separate entries with identical display names.
+        return $"{hive}|{view}|{subKeyName}";
     }
 
     private static Dictionary<string, string> BuildStartMenuTargetIndex()
@@ -203,7 +212,6 @@ internal static class SystemScanner
             return Path.GetFullPath(exactTarget);
         }
 
-        // Some installers append " (version)" or " app" to the Start Menu link.
         // Accept a prefix match only when it maps to exactly one executable.
         var prefixMatches = startMenuTargets
             .Where(pair =>
@@ -271,11 +279,6 @@ internal static class SystemScanner
         }
     }
 
-    private static string CreateEntryIdentity(string displayName, string? publisher)
-    {
-        return $"{NormalizeIdentityPart(displayName)}|{NormalizeIdentityPart(publisher ?? string.Empty)}";
-    }
-
     private static string NormalizeIdentityPart(string value)
     {
         return string.Concat(value.Where(char.IsLetterOrDigit)).ToUpperInvariant();
@@ -314,8 +317,6 @@ internal static class SystemScanner
         }
         else
         {
-            // DisplayIcon values commonly end with ",0" to indicate an icon index.
-            // Keep the executable path and discard that optional icon index.
             var exeEnd = expanded.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
             if (exeEnd < 0)
                 return null;
