@@ -10,20 +10,20 @@ A C# / WinUI 3 prototype that maps the local Windows environment as a constellat
 
 Layer 2 application nodes are rendered 25% larger than the original prototype. Their saved coordinates remain unchanged between scans.
 
-Layer 3 contains directory nodes, not individual file nodes. The complete directory inventory is scanned, but folders are **progressively revealed** instead of all being drawn at once:
+Layer 3 contains directory nodes, not individual file nodes. The complete directory inventory is scanned, but the graph reveals only the part that can be associated with the focused application:
 
-1. Zoom into or pan near an installed app to reveal its Local, LocalLow, and Roaming entry points.
-2. Zoom into or pan near one of those areas to reveal its immediate child folders.
-3. Continue focusing on a folder to reveal the next level. Its parent path and sibling folders remain visible for context.
-4. Zoom back out to collapse the AppData branch.
+1. Zoom into or pan near an installed app. A **Local**, **LocalLow**, or **Roaming** entry point appears only when the scanner found a matching folder for that app in that scope.
+2. Open a scope to follow the real parent path to its matched application folder. Unrelated sibling trees are not displayed as application data.
+3. Open the matched folder to explore its actual descendants. The ancestry remains visible as context.
+4. Zoom out to frame the full path; zooming out does not collapse it. Use **Fold AppData** to close the active branch. **Reset View** also folds the branch and recenters the camera.
 
-Only the focused app's branch is rendered. Folder-to-app links are shown when a visible folder has a strong name/path match to that focused app. Other folders remain connected through their real parent hierarchy; no relationship is fabricated.
+Folder-to-app links are based on the scanner's strongest name/path match for each application and scope. Only the matched path and that folder's descendants are displayed; unrelated folders are not presented as if they belonged to the application. Known product-specific aliases are used where folder names differ from the installed display name. No relationship is fabricated.
 
 The AppData inventory has a 5,000-directory safety limit shared across the three areas. The limit is distributed across Local, LocalLow, and Roaming so one large tree cannot prevent the other areas from being scanned. Inaccessible directories and reparse points (junctions or symbolic links) are skipped.
 
 ## Graph display
 
-Applications and AppData folders appear as luminous points with floating labels. Connections use subtle curves and intermediate waypoints, with routes checked against label backgrounds. There is no orbit or fixed circular layout.
+Applications and AppData folders appear as luminous points with floating labels. Connections use subtle curves and intermediate waypoints, with routes checked against label backgrounds. AppData sibling placement also checks label rectangles against other folders, installed-app labels, and the System label; crowded sibling groups are arranged in spaced outward rows. There is no orbit or fixed circular layout.
 
 A connection from the System node to an application means only that the application was discovered as installed. It does not represent an application dependency.
 
