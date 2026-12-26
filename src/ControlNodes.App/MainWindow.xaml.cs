@@ -819,7 +819,7 @@ public sealed partial class MainWindow : Window
         details.Children.Add(new TextBlock
         {
             Text = application.DisplayName,
-            Width = S(AppNodeWidth - 16),
+            MaxWidth = S(AppNodeWidth - 16),
             FontSize = S(11),
             FontWeight = FontWeights.SemiBold,
             Foreground = Brush(229, 228, 222),
@@ -831,7 +831,7 @@ public sealed partial class MainWindow : Window
             details.Children.Add(new TextBlock
             {
                 Text = application.Publisher,
-                Width = S(AppNodeWidth - 16),
+                MaxWidth = S(AppNodeWidth - 16),
                 FontSize = S(9),
                 Foreground = Brush(143, 153, 165),
                 TextWrapping = TextWrapping.Wrap
@@ -843,7 +843,7 @@ public sealed partial class MainWindow : Window
             details.Children.Add(new TextBlock
             {
                 Text = "INSTALLED ENTRY  ·  NO DIRECT LAUNCHER",
-                Width = S(AppNodeWidth - 16),
+                MaxWidth = S(AppNodeWidth - 16),
                 FontSize = S(8),
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brush(190, 155, 105),
@@ -851,17 +851,25 @@ public sealed partial class MainWindow : Window
             });
         }
 
-        var label = new Border
+        var labelBackground = new Border
         {
-            Width = S(AppNodeWidth),
             Background = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0)),
             CornerRadius = new CornerRadius(S(4)),
             Padding = new Thickness(S(7), S(5), S(7), S(5)),
+            HorizontalAlignment = HorizontalAlignment.Center,
             Child = details
         };
 
+        // Keep a stable positioning host centered under the node point, while
+        // allowing the black background itself to shrink to the text's width.
+        var label = new Grid
+        {
+            Width = S(AppNodeWidth)
+        };
+        label.Children.Add(labelBackground);
+
         ToolTipService.SetToolTip(
-            label,
+            labelBackground,
             application.ExecutablePath ??
                 "Installed program entry. Windows did not expose a direct executable launcher.");
         Canvas.SetLeft(label, centerX - S(AppNodeWidth / 2));
