@@ -179,7 +179,10 @@
       addFolder("edge-local-state","Local State",edgeProfiles.id,4,"edge");
       addFolder("edge-locallow-microsoft","Microsoft",edgeLow.id,1,"edge");
       addFolder("edge-locallow-edge","Edge",edgeLow.id,1,"edge");
-      addFolder("edge-roaming-microsoft","Microsoft",edgeRoaming.id,1,"edge");
+      const edgeRoamingMicrosoft = addFolder("edge-roaming-microsoft","Microsoft",edgeRoaming.id,1,"edge");
+      const edgeRoamingMicrosoftEdge = addFolder("edge-roaming-microsoft-edge","Edge",edgeRoamingMicrosoft.id,2,"edge");
+      addFolder("edge-roaming-edge-settings","Settings",edgeRoamingMicrosoftEdge.id,3,"edge");
+      addFolder("edge-roaming-edge-extensions","Extensions",edgeRoamingMicrosoftEdge.id,3,"edge");
       addFolder("edge-roaming-extensions","Extensions",edgeRoaming.id,1,"edge");
       addFolder("edge-roaming-policies","Policies",edgeRoaming.id,1,"edge");
 
