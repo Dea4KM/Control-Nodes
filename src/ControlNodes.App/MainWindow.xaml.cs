@@ -23,8 +23,20 @@ public sealed partial class MainWindow : Window
     private List<ScatterPosition> _positions = new();
     private List<SavedApplicationNode> _layoutHistory = new();
     private IReadOnlyList<AppDataDirectory> _appDataDirectories = Array.Empty<AppDataDirectory>();
+    private IReadOnlyList<AppDataDirectory> _visibleAppDataDirectories = Array.Empty<AppDataDirectory>();
+    private Dictionary<string, IReadOnlyList<AppDataDirectory>> _appDataChildrenByParent =
+        new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, ScatterPosition> _appDataPositions = new(StringComparer.OrdinalIgnoreCase);
+    private string? _focusedApplicationId;
+    private string? _focusedAppDataDirectoryId;
     private bool _appDataWasTruncated;
+
+    private const double AppDataRevealZoom = 1.12;
+    private const double AppDataFolderRevealZoom = 1.32;
+    private const double AppDataApplicationFocusRadius = 560;
+    private const double AppDataApplicationSwitchMargin = 140;
+    private const double AppDataFolderFocusRadius = 320;
+    private const double AppDataFolderSwitchMargin = 70;
     private double _graphBaseSize = 2400;
     private double _spread = 280;
     private const double MinZoom = 0.35;
@@ -80,10 +92,23 @@ public sealed partial class MainWindow : Window
             var discoveredApplications = scanResult.Applications;
             _appDataDirectories = scans.AppData.Directories;
             _appDataWasTruncated = scans.AppData.WasTruncated;
-            BuildAppDataPositions();
+            _appDataChildrenByParent = _appDataDirectories
+                .Where(directory => directory.ParentId is not null)
+                .GroupBy(directory => directory.ParentId!, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => (IReadOnlyList<AppDataDirectory>)group
+                        .OrderBy(directory => directory.Name, StringComparer.OrdinalIgnoreCase)
+                        .ToArray(),
+                    StringComparer.OrdinalIgnoreCase);
+            _focusedApplicationId = null;
+            _focusedAppDataDirectoryId = null;
+            _visibleAppDataDirectories = Array.Empty<AppDataDirectory>();
+            _appDataPositions.Clear();
 
             var hadNoLayout = _layoutHistory.Count == 0;
             var newNodeCount = ReconcileApplicationLayout(discoveredApplications, hadNoLayout);
+            BuildVisibleAppDataLayout();
 
             UpdateGraphBounds(preserveCamera: !hadNoLayout);
             DrawGraph(centerView: hadNoLayout);
@@ -122,11 +147,16 @@ public sealed partial class MainWindow : Window
                         ? $" {scans.AppData.InaccessibleDirectories} inaccessible folder(s) were skipped."
                         : string.Empty);
 
+            var duplicateSummary = scanResult.DuplicateRegistryViewEntriesSkipped == 0
+                ? string.Empty
+                : $" Collapsed {scanResult.DuplicateRegistryViewEntriesSkipped} duplicate registry-view record(s).";
             var scanMessage =
-                $"Control Panel entries: {scanResult.VisibleControlPanelEntries}. " +
+                $"Unique uninstall entries: {scanResult.UniqueUninstallEntries}. " +
                 $"Graph nodes: {_applications.Count}. Launchable: {launchableCount}." +
+                duplicateSummary +
                 unresolvedSummary +
                 appDataSummary +
+                " Zoom into an app to reveal its Local, LocalLow and Roaming areas; zoom into a folder to expand it." +
                 (newNodeCount == 0
                     ? " Saved Layer 2 positions were kept."
                     : $" Added {newNodeCount} new app node(s); existing app nodes stayed in place.");
@@ -134,7 +164,7 @@ public sealed partial class MainWindow : Window
             ScanStatus.Text = scanMessage + saveWarning;
             LayerTwoLabel.Text = $"02  INSTALLED APPLICATIONS  ·  {_applications.Count}";
             LayerThreeLabel.Text =
-                $"03  APPDATA FOLDERS  ·  {appDataFolderCount}" +
+                $"03  APPDATA FOLDERS  ·  {appDataFolderCount}  ·  ZOOM TO EXPAND" +
                 (_appDataWasTruncated ? " +" : string.Empty);
         }
         catch (Exception ex)
@@ -479,7 +509,7 @@ public sealed partial class MainWindow : Window
         var appLabelBackgrounds = _applications
             .Select(CreateApplicationLabel)
             .ToList();
-        var appDataLabelBackgrounds = _appDataDirectories
+        var appDataLabelBackgrounds = _visibleAppDataDirectories
             .ToDictionary(directory => directory.Id, CreateAppDataLabel,
                 StringComparer.OrdinalIgnoreCase);
 
@@ -500,7 +530,7 @@ public sealed partial class MainWindow : Window
                 labelTop + label.DesiredSize.Height);
         }
 
-        foreach (var directory in _appDataDirectories)
+        foreach (var directory in _visibleAppDataDirectories)
         {
             if (!_appDataPositions.TryGetValue(directory.Id, out var position))
                 continue;
@@ -572,17 +602,37 @@ public sealed partial class MainWindow : Window
             pair => new GraphPoint(centerX + pair.Value.X, centerY + pair.Value.Y),
             StringComparer.OrdinalIgnoreCase);
 
-        // Layer 3 root groups: Local, LocalLow and Roaming.
-        foreach (var directory in _appDataDirectories.Where(item => item.IsScopeRoot))
-        {
-            if (!directoryPositions.TryGetValue(directory.Id, out var endpoint))
-                continue;
+        var applicationPositions = _applications
+            .Select((application, index) => new
+            {
+                Id = ApplicationLayoutStore.GetStableId(application),
+                Position = index < _positions.Count
+                    ? new GraphPoint(centerX + _positions[index].X, centerY + _positions[index].Y)
+                    : root
+            })
+            .ToDictionary(item => item.Id, item => item.Position, StringComparer.OrdinalIgnoreCase);
 
-            AddConnector(root, endpoint, null, directory.Id, true);
+        // The three AppData areas appear as branches of the application in focus.
+        if (_focusedApplicationId is not null &&
+            applicationPositions.TryGetValue(_focusedApplicationId, out var focusedApplicationPosition))
+        {
+            foreach (var directory in _visibleAppDataDirectories.Where(item => item.IsScopeRoot))
+            {
+                if (!directoryPositions.TryGetValue(directory.Id, out var endpoint))
+                    continue;
+
+                AddConnector(
+                    focusedApplicationPosition,
+                    endpoint,
+                    _focusedApplicationId,
+                    directory.Id,
+                    true);
+            }
         }
 
-        // Every discovered directory is connected to its real parent directory.
-        foreach (var directory in _appDataDirectories.Where(item => item.ParentId is not null))
+        // Only expanded branches are rendered. Each visible folder connects to
+        // its actual parent, never to an unrelated folder or to the System node.
+        foreach (var directory in _visibleAppDataDirectories.Where(item => item.ParentId is not null))
         {
             if (!directoryPositions.TryGetValue(directory.Id, out var endpoint) ||
                 !directoryPositions.TryGetValue(directory.ParentId!, out var parent))
@@ -598,32 +648,25 @@ public sealed partial class MainWindow : Window
                 directory.Depth <= 2);
         }
 
-        // Only folders with a defensible name/path match get a direct Layer 2
-        // relationship. Other folders remain connected through their parent tree.
-        var applicationPositions = _applications
-            .Select((application, index) => new
-            {
-                Id = ApplicationLayoutStore.GetStableId(application),
-                Position = index < _positions.Count
-                    ? new GraphPoint(centerX + _positions[index].X, centerY + _positions[index].Y)
-                    : root
-            })
-            .ToDictionary(item => item.Id, item => item.Position, StringComparer.OrdinalIgnoreCase);
-
-        foreach (var directory in _appDataDirectories)
+        // A matched folder also gets a direct relationship to the focused app.
+        // This is restricted to that app so unrelated app branches do not clutter
+        // the currently opened constellation.
+        if (_focusedApplicationId is not null &&
+            applicationPositions.TryGetValue(_focusedApplicationId, out var relatedApplicationPosition))
         {
-            if (!directoryPositions.TryGetValue(directory.Id, out var directoryPosition))
-                continue;
-
-            foreach (var applicationId in directory.RelatedApplicationIds)
+            foreach (var directory in _visibleAppDataDirectories)
             {
-                if (!applicationPositions.TryGetValue(applicationId, out var applicationPosition))
+                if (!directoryPositions.TryGetValue(directory.Id, out var directoryPosition) ||
+                    !directory.RelatedApplicationIds.Any(id =>
+                        string.Equals(id, _focusedApplicationId, StringComparison.OrdinalIgnoreCase)))
+                {
                     continue;
+                }
 
                 AddConnector(
-                    applicationPosition,
+                    relatedApplicationPosition,
                     directoryPosition,
-                    applicationId,
+                    _focusedApplicationId,
                     directory.Id,
                     true);
             }
@@ -644,7 +687,7 @@ public sealed partial class MainWindow : Window
         }
 
         // Layer 3 folder points and labels.
-        foreach (var directory in _appDataDirectories)
+        foreach (var directory in _visibleAppDataDirectories)
         {
             if (!directoryPositions.TryGetValue(directory.Id, out var position))
                 continue;
@@ -674,65 +717,267 @@ public sealed partial class MainWindow : Window
             GraphScrollViewer.UpdateLayout();
     }
 
-    private void BuildAppDataPositions()
+    private void BuildVisibleAppDataLayout()
     {
         _appDataPositions = new Dictionary<string, ScatterPosition>(
             StringComparer.OrdinalIgnoreCase);
+        _visibleAppDataDirectories = Array.Empty<AppDataDirectory>();
 
+        if (_focusedApplicationId is null)
+            return;
+
+        var applicationIndex = -1;
+        for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
+        {
+            if (string.Equals(
+                ApplicationLayoutStore.GetStableId(_applications[i]),
+                _focusedApplicationId,
+                StringComparison.OrdinalIgnoreCase))
+            {
+                applicationIndex = i;
+                break;
+            }
+        }
+
+        if (applicationIndex < 0)
+            return;
+
+        // AppData roots are placed beside the focused application. Their
+        // positions are local to the graph center, so Layer 2 never moves.
+        var applicationPosition = _positions[applicationIndex];
         var roots = _appDataDirectories
             .Where(directory => directory.IsScopeRoot)
-            .OrderBy(directory => directory.Scope, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            .OrderBy(directory => directory.Scope switch
+            {
+                "Local" => 0,
+                "LocalLow" => 1,
+                "Roaming" => 2,
+                _ => 3
+            })
+            .ToArray();
 
         foreach (var root in roots)
         {
-            var anchor = root.Scope switch
+            var offset = root.Scope switch
             {
-                "Local" => new ScatterPosition(-900, -680),
-                "LocalLow" => new ScatterPosition(900, -680),
-                "Roaming" => new ScatterPosition(0, 980),
-                _ => new ScatterPosition(0, -900)
+                "Local" => new ScatterPosition(470, -190),
+                "LocalLow" => new ScatterPosition(470, 0),
+                "Roaming" => new ScatterPosition(470, 190),
+                _ => new ScatterPosition(470, 0)
             };
-            _appDataPositions[root.Id] = anchor;
+            _appDataPositions[root.Id] = new ScatterPosition(
+                applicationPosition.X + offset.X,
+                applicationPosition.Y + offset.Y);
         }
 
-        var childrenByParent = _appDataDirectories
-            .Where(directory => directory.ParentId is not null)
-            .GroupBy(directory => directory.ParentId!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(
-                group => group.Key,
-                group => group.OrderBy(directory => directory.Name, StringComparer.OrdinalIgnoreCase).ToList(),
-                StringComparer.OrdinalIgnoreCase);
+        var visibleIds = new HashSet<string>(
+            roots.Select(directory => directory.Id),
+            StringComparer.OrdinalIgnoreCase);
 
-        var pending = new Queue<AppDataDirectory>(roots);
-        const double goldenAngle = 2.399963229728653;
-
-        while (pending.Count > 0)
+        if (_focusedAppDataDirectoryId is null)
         {
-            var parent = pending.Dequeue();
+            _visibleAppDataDirectories = roots;
+            return;
+        }
+
+        var directoriesById = _appDataDirectories.ToDictionary(
+            directory => directory.Id,
+            StringComparer.OrdinalIgnoreCase);
+        if (!directoriesById.TryGetValue(_focusedAppDataDirectoryId, out var focusedDirectory))
+        {
+            _focusedAppDataDirectoryId = null;
+            _visibleAppDataDirectories = roots;
+            return;
+        }
+
+        // Keep the ancestry and sibling context visible while expanding only
+        // the folder currently under the camera.
+        var ancestry = new List<AppDataDirectory>();
+        var current = focusedDirectory;
+        while (true)
+        {
+            ancestry.Add(current);
+            if (current.ParentId is null ||
+                !directoriesById.TryGetValue(current.ParentId, out current!))
+            {
+                break;
+            }
+        }
+        ancestry.Reverse();
+
+        foreach (var parent in ancestry)
+        {
             if (!_appDataPositions.TryGetValue(parent.Id, out var parentPosition) ||
-                !childrenByParent.TryGetValue(parent.Id, out var children))
+                !_appDataChildrenByParent.TryGetValue(parent.Id, out var children))
             {
                 continue;
             }
 
+            const double goldenAngle = 2.399963229728653;
             var angleOffset = GetStableAngle(parent.Id);
             for (var i = 0; i < children.Count; i++)
             {
                 var child = children[i];
                 var angle = angleOffset + i * goldenAngle;
-                var radius = parent.IsScopeRoot
-                    ? 300 + Math.Sqrt(i) * 76
-                    : 132 + Math.Sqrt(i) * 48;
+                var radius = 280 + Math.Sqrt(i) * 82;
 
-                var candidate = new ScatterPosition(
+                _appDataPositions[child.Id] = new ScatterPosition(
                     parentPosition.X + Math.Cos(angle) * radius,
                     parentPosition.Y + Math.Sin(angle) * radius);
-
-                _appDataPositions[child.Id] = candidate;
-                pending.Enqueue(child);
+                visibleIds.Add(child.Id);
             }
         }
+
+        _visibleAppDataDirectories = _appDataDirectories
+            .Where(directory => visibleIds.Contains(directory.Id))
+            .ToArray();
+    }
+
+    private void UpdateProgressiveExpansion()
+    {
+        var previousApplicationId = _focusedApplicationId;
+        var previousDirectoryId = _focusedAppDataDirectoryId;
+        var nextApplicationId = previousApplicationId;
+        var nextDirectoryId = previousDirectoryId;
+
+        if (_targetZoom < AppDataRevealZoom)
+        {
+            nextApplicationId = null;
+            nextDirectoryId = null;
+        }
+        else
+        {
+            string? nearestApplicationId = null;
+            var nearestApplicationDistance = double.PositiveInfinity;
+            var currentApplicationDistance = double.PositiveInfinity;
+
+            for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
+            {
+                var id = ApplicationLayoutStore.GetStableId(_applications[i]);
+                var distance = GetScreenDistance(_positions[i]);
+                if (distance < nearestApplicationDistance)
+                {
+                    nearestApplicationDistance = distance;
+                    nearestApplicationId = id;
+                }
+
+                if (string.Equals(id, nextApplicationId, StringComparison.OrdinalIgnoreCase))
+                    currentApplicationDistance = distance;
+            }
+
+            if (nextApplicationId is null)
+            {
+                if (nearestApplicationDistance <= AppDataApplicationFocusRadius)
+                    nextApplicationId = nearestApplicationId;
+            }
+            else if (!string.Equals(
+                         nearestApplicationId,
+                         nextApplicationId,
+                         StringComparison.OrdinalIgnoreCase) &&
+                     nearestApplicationDistance <= AppDataApplicationFocusRadius &&
+                     (nearestApplicationDistance + AppDataApplicationSwitchMargin < currentApplicationDistance))
+            {
+                nextApplicationId = nearestApplicationId;
+            }
+            else if (currentApplicationDistance > AppDataApplicationFocusRadius * 2)
+            {
+                nextApplicationId = null;
+            }
+
+            if (!string.Equals(
+                nextApplicationId,
+                previousApplicationId,
+                StringComparison.OrdinalIgnoreCase))
+            {
+                nextDirectoryId = null;
+            }
+
+            _focusedApplicationId = nextApplicationId;
+            _focusedAppDataDirectoryId = nextDirectoryId;
+
+            if (!string.IsNullOrWhiteSpace(nextApplicationId))
+            {
+                // Rebuild roots immediately when an application becomes focused.
+                if (!string.Equals(
+                    nextApplicationId,
+                    previousApplicationId,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    BuildVisibleAppDataLayout();
+                }
+
+                if (_targetZoom < AppDataFolderRevealZoom)
+                {
+                    nextDirectoryId = null;
+                }
+                else
+                {
+                    string? nearestDirectoryId = null;
+                    var nearestDirectoryDistance = double.PositiveInfinity;
+                    var currentDirectoryDistance = double.PositiveInfinity;
+
+                    foreach (var directory in _visibleAppDataDirectories)
+                    {
+                        if (!_appDataPositions.TryGetValue(directory.Id, out var position))
+                            continue;
+
+                        var distance = GetScreenDistance(position);
+                        if (distance < nearestDirectoryDistance)
+                        {
+                            nearestDirectoryDistance = distance;
+                            nearestDirectoryId = directory.Id;
+                        }
+
+                        if (string.Equals(
+                            directory.Id,
+                            nextDirectoryId,
+                            StringComparison.OrdinalIgnoreCase))
+                        {
+                            currentDirectoryDistance = distance;
+                        }
+                    }
+
+                    if (nextDirectoryId is null)
+                    {
+                        if (nearestDirectoryDistance <= AppDataFolderFocusRadius)
+                            nextDirectoryId = nearestDirectoryId;
+                    }
+                    else if (!string.Equals(
+                                 nearestDirectoryId,
+                                 nextDirectoryId,
+                                 StringComparison.OrdinalIgnoreCase) &&
+                             nearestDirectoryDistance <= AppDataFolderFocusRadius &&
+                             nearestDirectoryDistance + AppDataFolderSwitchMargin < currentDirectoryDistance)
+                    {
+                        nextDirectoryId = nearestDirectoryId;
+                    }
+                }
+            }
+            else
+            {
+                nextDirectoryId = null;
+            }
+        }
+
+        if (string.Equals(previousApplicationId, nextApplicationId, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(previousDirectoryId, nextDirectoryId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _focusedApplicationId = nextApplicationId;
+        _focusedAppDataDirectoryId = nextDirectoryId;
+        BuildVisibleAppDataLayout();
+        UpdateGraphBounds(preserveCamera: true);
+        DrawGraph(centerView: false);
+    }
+
+    private double GetScreenDistance(ScatterPosition position)
+    {
+        var graphCenter = _graphBaseSize / 2;
+        var deltaX = (graphCenter + position.X - _targetCameraX) * _targetZoom;
+        var deltaY = (graphCenter + position.Y - _targetCameraY) * _targetZoom;
+        return Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
     }
 
     private static double GetStableAngle(string value)
@@ -826,6 +1071,7 @@ public sealed partial class MainWindow : Window
         _targetCameraX = anchorWorldX - (pointer.X - viewportCenterX) / newZoom;
         _targetCameraY = anchorWorldY - (pointer.Y - viewportCenterY) / newZoom;
 
+        UpdateProgressiveExpansion();
         StartCameraAnimation();
     }
 
@@ -897,6 +1143,7 @@ public sealed partial class MainWindow : Window
         _targetCameraY -= deltaY / _targetZoom;
         _lastPointerPosition = point;
 
+        UpdateProgressiveExpansion();
         StartCameraAnimation();
         e.Handled = true;
     }
@@ -996,6 +1243,7 @@ public sealed partial class MainWindow : Window
         _targetCameraX = GraphCanvas.Width / 2;
         _targetCameraY = GraphCanvas.Height / 2;
         _targetZoom = 1.0;
+        UpdateProgressiveExpansion();
         StartCameraAnimation();
     }
 
