@@ -31,4 +31,4 @@ Open `appdata-expansion-lab.html` in a browser to test the AppData navigation mo
 - Zoom back out below the app reveal level to collapse the branch.
 - The highlighted path and state label show which app/folder is currently expanded.
 
-This prototype uses a small, hand-authored sample tree. It does not scan the PC and is not loaded by the WinUI app. The intended behavior is to be validated here before changing the production renderer.
+This prototype uses a small, hand-authored sample tree, including NVIDIA App as a directional test. It does not scan the PC and is not loaded by the WinUI app. AppData roots fan outward from each app along its System-to-app direction. Each deeper generation fans around the parent's outward radial direction, so a descendant always increases its distance from System instead of reversing toward the root. The intended behavior is to be validated here before changing the production renderer.
