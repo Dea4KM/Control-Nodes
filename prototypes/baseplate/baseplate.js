@@ -300,4 +300,5 @@
 
   renderList();
   elements.dimensions.textContent = elements.aspect.value + " FRAME";
+  if (registry.length > 0) selectPrototype(registry[0].id);
 })();
