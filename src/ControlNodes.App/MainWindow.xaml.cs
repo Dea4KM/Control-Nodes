@@ -789,11 +789,14 @@ public sealed partial class MainWindow : Window
 
             while (pending.Count > 0)
             {
-                var current = pending.Pop();
-                relevantDirectoryIds.Add(current.Id);
+                var pendingDirectory = pending.Pop();
+                relevantDirectoryIds.Add(pendingDirectory.Id);
 
-                if (!_appDataChildrenByParent.TryGetValue(current.Id, out var descendants))
+                if (!_appDataChildrenByParent.TryGetValue(
+                    pendingDirectory.Id, out var descendants))
+                {
                     continue;
+                }
 
                 foreach (var descendant in descendants)
                     pending.Push(descendant);
