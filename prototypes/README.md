@@ -28,7 +28,9 @@ Open `appdata-expansion-lab.html` in a browser to test the AppData navigation mo
 - Zoom into or pan near **Microsoft Edge** to reveal its Local, LocalLow, and Roaming roots.
 - Zoom into or pan near one of those roots to reveal its immediate child folders.
 - Continue into a child to reveal the next level. Parent folders remain visible as context.
-- Zoom back out below the app reveal level to collapse the branch.
+- Zoom out to frame the full path; the expanded branch and its ancestry stay visible at any zoom level.
+- Use **Fold** to collapse the active AppData branch. **Reset** also folds it and restores the starting camera.
+- Zooming in or panning to a different app can switch the active branch; simply zooming out never does.
 - The highlighted path and state label show which app/folder is currently expanded.
 
 This prototype uses a small, hand-authored sample tree, including NVIDIA App as a directional test. It does not scan the PC and is not loaded by the WinUI app. AppData roots fan outward from each app along its System-to-app direction. Each deeper generation fans around the parent's outward radial direction, so a descendant always increases its distance from System instead of reversing toward the root. The intended behavior is to be validated here before changing the production renderer.
