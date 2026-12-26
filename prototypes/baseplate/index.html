@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090d13">
+  <title>Control Nodes · Prototype Baseplate</title>
+  <link rel="stylesheet" href="./baseplate.css">
+  <script src="./registry.js" defer></script>
+  <script src="./baseplate.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="../../README.md" aria-label="Control Nodes home">
+        <span class="brand-mark"><span></span><span></span><span></span></span>
+        <span class="brand-copy"><strong>CONTROL NODES</strong><small>EXPERIMENT WORKSPACE</small></span>
+      </a>
+      <div class="topbar-center">
+        <span class="eyebrow">DESIGN / INTERACTION / VALIDATION</span>
+        <h1>Prototype Baseplate</h1>
+      </div>
+      <div class="topbar-right">
+        <span class="environment-pill"><i></i> ISOLATED LAB</span>
+        <a class="text-link" href="../README.md" target="_blank" rel="noreferrer">WORKFLOW ↗</a>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="library panel">
+        <div class="panel-heading">
+          <div><span class="eyebrow">WORKSPACE</span><h2>Experiments</h2></div>
+          <span class="count-pill" id="experiment-count">00</span>
+        </div>
+        <div class="library-filter">
+          <span class="search-icon">⌕</span>
+          <input id="prototype-search" type="search" placeholder="Find an experiment..." autocomplete="off">
+        </div>
+        <div class="library-list" id="prototype-list" aria-label="Prototype experiments"></div>
+        <div class="library-footer">
+          <span class="live-dot"></span>
+          <span>Each experiment runs independently.</span>
+        </div>
+      </aside>
+
+      <section class="stage-column">
+        <div class="stage-toolbar panel">
+          <div class="stage-identity">
+            <span class="stage-icon">◈</span>
+            <div><span class="eyebrow" id="stage-category">FOUNDATION</span><h2 id="stage-title">Select an experiment</h2></div>
+          </div>
+          <div class="toolbar-controls">
+            <label class="aspect-control"><span>FRAME</span>
+              <select id="aspect-select" aria-label="Stage aspect ratio">
+                <option value="free">Free</option>
+                <option value="16:9" selected>16:9</option>
+                <option value="4:3">4:3</option>
+                <option value="1:1">1:1</option>
+              </select>
+            </label>
+            <button class="tool-button" id="guides-button" type="button" aria-pressed="false" title="Toggle grid and safe-area guides">GUIDES</button>
+            <button class="tool-button" id="reload-button" type="button" title="Reload current experiment">↻</button>
+            <button class="tool-button" id="open-button" type="button" title="Open current experiment in a separate tab">↗</button>
+            <button class="tool-button primary" id="fullscreen-button" type="button" title="Fullscreen stage">FULLSCREEN</button>
+          </div>
+        </div>
+
+        <div class="stage-surround panel" id="stage-surround">
+          <div class="stage-frame" id="stage-frame" data-aspect="16:9">
+            <iframe id="prototype-frame" title="Prototype experiment" sandbox="allow-scripts allow-pointer-lock allow-downloads" loading="eager"></iframe>
+            <div class="guide-overlay" id="guide-overlay" aria-hidden="true">
+              <div class="guide-grid"></div><div class="safe-area"></div><span>SAFE AREA</span>
+            </div>
+            <div class="empty-stage" id="empty-stage">
+              <span class="empty-glyph">◇</span>
+              <strong>Choose an experiment</strong>
+              <p>Every prototype gets its own isolated stage.</p>
+            </div>
+          </div>
+          <div class="stage-caption">
+            <span><i class="live-dot"></i><span id="frame-status">WAITING FOR EXPERIMENT</span></span>
+            <span id="stage-dimensions">16:9 FRAME</span>
+          </div>
+        </div>
+
+        <section class="observations panel">
+          <div class="observations-head">
+            <div><span class="eyebrow">TEST SESSION</span><h2>Observations</h2></div>
+            <div class="observation-actions">
+              <span class="note-count" id="note-count">0 NOTES</span>
+              <button class="subtle-button" id="export-button" type="button">EXPORT NOTES ↓</button>
+            </div>
+          </div>
+          <form id="observation-form" class="observation-form">
+            <input id="observation-input" type="text" maxlength="500" placeholder="Record what worked, what broke, or what to test next..." autocomplete="off">
+            <button class="add-button" type="submit">ADD NOTE <span>+</span></button>
+          </form>
+          <div class="notes-list" id="notes-list">
+            <div class="notes-empty">No observations yet. Notes are saved locally for each experiment.</div>
+          </div>
+        </section>
+      </section>
+
+      <aside class="inspector panel">
+        <div class="inspector-heading"><span class="eyebrow">EXPERIMENT SHEET</span><span class="sheet-symbol">⌘</span></div>
+        <div class="experiment-state" id="experiment-state">NO SELECTION</div>
+        <h2 id="inspector-title">Nothing selected</h2>
+        <p class="experiment-description" id="inspector-description">Choose an experiment from the library to inspect its goal and start testing.</p>
+        <div class="tag-list" id="tag-list"></div>
+
+        <div class="inspector-divider"></div>
+        <div class="inspector-section">
+          <span class="eyebrow">TEST OBJECTIVE</span>
+          <p id="objective-text">Keep one idea per prototype. Avoid coupling experimental code to other experiments.</p>
+        </div>
+        <div class="inspector-section">
+          <span class="eyebrow">ASSEMBLY TRACKING</span>
+          <p id="approval-description">Approval is a local planning marker. It does not merge code or modify the application.</p>
+          <button class="approval-button" id="approval-button" type="button" disabled>APPROVE FOR ASSEMBLY <span>→</span></button>
+        </div>
+        <div class="inspector-divider"></div>
+        <div class="inspector-section rules-section">
+          <span class="eyebrow">WORKSPACE RULES</span>
+          <ul>
+            <li>Isolated experiment pages.</li>
+            <li>Shared stage, separate source.</li>
+            <li>Test before approving.</li>
+            <li>Assemble accepted ideas separately.</li>
+          </ul>
+        </div>
+        <div class="inspector-bottom"><span class="live-dot"></span> LOCAL SESSION · NO BUILD REQUIRED</div>
+      </aside>
+    </main>
+
+    <footer class="footerbar">
+      <span>CONTROL NODES / PROTOTYPE BASEPLATE</span>
+      <span>EXPERIMENTS STAY OUT OF PRODUCTION UNTIL APPROVED</span>
+      <span>OFFLINE-READY</span>
+    </footer>
+  </div>
+</body>
+</html>
