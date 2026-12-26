@@ -744,8 +744,8 @@ public sealed partial class MainWindow : Window
         if (applicationIndex < 0)
             return;
 
-        // AppData roots are placed beside the focused application. Their
-        // positions are local to the graph center, so Layer 2 never moves.
+        // Layer 3 starts by continuing outward from the application's existing
+        // System-to-app direction. Saved Layer 2 positions are read-only here.
         var applicationPosition = _positions[applicationIndex];
         var roots = _appDataDirectories
             .Where(directory => directory.IsScopeRoot)
@@ -758,18 +758,16 @@ public sealed partial class MainWindow : Window
             })
             .ToArray();
 
-        foreach (var root in roots)
+        var applicationAngle = Math.Atan2(applicationPosition.Y, applicationPosition.X);
+        var rootOffsets = new[] { -0.30, 0.0, 0.30 };
+        const double rootDistance = 405;
+
+        for (var i = 0; i < roots.Length; i++)
         {
-            var offset = root.Scope switch
-            {
-                "Local" => new ScatterPosition(470, -190),
-                "LocalLow" => new ScatterPosition(470, 0),
-                "Roaming" => new ScatterPosition(470, 190),
-                _ => new ScatterPosition(470, 0)
-            };
-            _appDataPositions[root.Id] = new ScatterPosition(
-                applicationPosition.X + offset.X,
-                applicationPosition.Y + offset.Y);
+            var angle = applicationAngle + rootOffsets[Math.Min(i, rootOffsets.Length - 1)];
+            _appDataPositions[roots[i].Id] = new ScatterPosition(
+                applicationPosition.X + Math.Cos(angle) * rootDistance,
+                applicationPosition.Y + Math.Sin(angle) * rootDistance);
         }
 
         var visibleIds = new HashSet<string>(
@@ -792,8 +790,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // Keep the ancestry and sibling context visible while expanding only
-        // the folder currently under the camera.
+        // Keep the entire ancestry visible while expanding only the selected
+        // folder's next level. Every generation fans forward, away from System.
         var ancestry = new List<AppDataDirectory>();
         var current = focusedDirectory;
         while (true)
@@ -815,13 +813,14 @@ public sealed partial class MainWindow : Window
                 continue;
             }
 
-            const double goldenAngle = 2.399963229728653;
-            var angleOffset = GetStableAngle(parent.Id);
+            var outwardAngle = Math.Atan2(parentPosition.Y, parentPosition.X);
             for (var i = 0; i < children.Count; i++)
             {
                 var child = children[i];
-                var angle = angleOffset + i * goldenAngle;
-                var radius = 280 + Math.Sqrt(i) * 82;
+                var angle = outwardAngle + GetOutwardFanOffset(child.Id, i, children.Count);
+                var radius = parent.IsScopeRoot
+                    ? 275 + Math.Sqrt(i) * 34
+                    : 225 + Math.Sqrt(i) * 28;
 
                 _appDataPositions[child.Id] = new ScatterPosition(
                     parentPosition.X + Math.Cos(angle) * radius,
@@ -835,19 +834,19 @@ public sealed partial class MainWindow : Window
             .ToArray();
     }
 
-    private void UpdateProgressiveExpansion()
+    private void UpdateProgressiveExpansion(bool allowFocusChange = true)
     {
+        // Zooming out is only a camera/framing operation. It must never fold
+        // the branch or forget the selected folder; Fold AppData does that.
+        if (!allowFocusChange)
+            return;
+
         var previousApplicationId = _focusedApplicationId;
         var previousDirectoryId = _focusedAppDataDirectoryId;
         var nextApplicationId = previousApplicationId;
         var nextDirectoryId = previousDirectoryId;
 
-        if (_targetZoom < AppDataRevealZoom)
-        {
-            nextApplicationId = null;
-            nextDirectoryId = null;
-        }
-        else
+        if (_targetZoom >= AppDataRevealZoom)
         {
             string? nearestApplicationId = null;
             var nearestApplicationDistance = double.PositiveInfinity;
@@ -877,23 +876,11 @@ public sealed partial class MainWindow : Window
                          nextApplicationId,
                          StringComparison.OrdinalIgnoreCase) &&
                      nearestApplicationDistance <= AppDataApplicationFocusRadius &&
-                     (nearestApplicationDistance + AppDataApplicationSwitchMargin < currentApplicationDistance))
+                     nearestApplicationDistance + AppDataApplicationSwitchMargin < currentApplicationDistance)
             {
+                // A different app can take focus when the user deliberately
+                // zooms/pans toward it. Moving away never auto-closes a branch.
                 nextApplicationId = nearestApplicationId;
-            }
-            else if (currentApplicationDistance > AppDataApplicationFocusRadius * 2)
-            {
-                // Once the camera has entered an AppData branch, the parent
-                // application is expected to move off-screen as the user zooms
-                // deeper. Keep that branch alive while any visible folder is
-                // still near the camera or the active zoom pointer.
-                var branchIsStillInReach = _focusedAppDataDirectoryId is not null &&
-                    _visibleAppDataDirectories.Any(directory =>
-                        _appDataPositions.TryGetValue(directory.Id, out var position) &&
-                        GetScreenDistance(position) <= AppDataFolderFocusRadius * 2.25);
-
-                if (!branchIsStillInReach)
-                    nextApplicationId = null;
             }
 
             if (!string.Equals(
@@ -909,7 +896,8 @@ public sealed partial class MainWindow : Window
 
             if (!string.IsNullOrWhiteSpace(nextApplicationId))
             {
-                // Rebuild roots immediately when an application becomes focused.
+                // New app focus means its three roots must exist before testing
+                // which folder is nearest to the camera/pointer.
                 if (!string.Equals(
                     nextApplicationId,
                     previousApplicationId,
@@ -918,11 +906,9 @@ public sealed partial class MainWindow : Window
                     BuildVisibleAppDataLayout();
                 }
 
-                if (_targetZoom < AppDataFolderRevealZoom)
-                {
-                    nextDirectoryId = null;
-                }
-                else
+                // The threshold controls when a new folder may be opened. It
+                // does not clear an already-open folder while zooming out.
+                if (_targetZoom >= AppDataFolderRevealZoom)
                 {
                     string? nearestDirectoryId = null;
                     var nearestDirectoryDistance = double.PositiveInfinity;
@@ -1023,6 +1009,18 @@ public sealed partial class MainWindow : Window
         return hash / (double)uint.MaxValue * Math.PI * 2;
     }
 
+    private static double GetOutwardFanOffset(string childId, int index, int count)
+    {
+        // A small stable variation keeps sibling paths organic; the bounded
+        // fan stays within the forward-facing hemisphere.
+        var organicVariation = (GetStableAngle(childId) / (Math.PI * 2) - 0.5) * 0.16;
+        var spread = count <= 1
+            ? 0
+            : ((double)index / (count - 1) - 0.5) * 0.86;
+
+        return Math.Clamp(spread + organicVariation, -0.56, 0.56);
+    }
+
     private List<ScatterPosition> CreateScatterPositions(int count, out double spread)
     {
         var positions = new List<ScatterPosition>(count);
@@ -1089,21 +1087,24 @@ public sealed partial class MainWindow : Window
         var viewportCenterY = GraphScrollViewer.ActualHeight / 2;
 
         // Resolve the anchor against the target camera so rapid wheel events accumulate.
-        var anchorWorldX = _targetCameraX + (pointer.X - viewportCenterX) / _targetZoom;
-        var anchorWorldY = _targetCameraY + (pointer.Y - viewportCenterY) / _targetZoom;
+        var previousZoom = _targetZoom;
+        var anchorWorldX = _targetCameraX + (pointer.X - viewportCenterX) / previousZoom;
+        var anchorWorldY = _targetCameraY + (pointer.Y - viewportCenterY) / previousZoom;
 
         // Match the standalone prototype's wheel response.
         var zoomFactor = Math.Exp(wheelDelta * 0.00135);
-        var newZoom = Math.Clamp(_targetZoom * zoomFactor, MinZoom, MaxZoom);
+        var newZoom = Math.Clamp(previousZoom * zoomFactor, MinZoom, MaxZoom);
 
-        if (Math.Abs(newZoom - _targetZoom) < 0.00001)
+        if (Math.Abs(newZoom - previousZoom) < 0.00001)
             return;
 
         _targetZoom = newZoom;
         _targetCameraX = anchorWorldX - (pointer.X - viewportCenterX) / newZoom;
         _targetCameraY = anchorWorldY - (pointer.Y - viewportCenterY) / newZoom;
 
-        UpdateProgressiveExpansion();
+        // Only zooming in may select a new branch/folder. Zooming out preserves
+        // the expanded path exactly as it is so the user can frame a screenshot.
+        UpdateProgressiveExpansion(allowFocusChange: newZoom > previousZoom);
         StartCameraAnimation();
     }
 
@@ -1274,12 +1275,29 @@ public sealed partial class MainWindow : Window
         ApplyCameraTransform();
     }
 
+    private void FoldAppDataButton_Click(object sender, RoutedEventArgs e)
+    {
+        // Explicitly collapse AppData without changing the current camera view.
+        _focusedApplicationId = null;
+        _focusedAppDataDirectoryId = null;
+        BuildVisibleAppDataLayout();
+        UpdateGraphBounds(preserveCamera: true);
+        DrawGraph(centerView: false);
+    }
+
     private void ResetViewButton_Click(object sender, RoutedEventArgs e)
     {
+        // Reset mirrors the prototype: fold the active branch and restore the
+        // map's starting camera. Use Fold AppData to keep the current camera.
+        _focusedApplicationId = null;
+        _focusedAppDataDirectoryId = null;
+        BuildVisibleAppDataLayout();
+        UpdateGraphBounds(preserveCamera: true);
+        DrawGraph(centerView: false);
+
         _targetCameraX = GraphCanvas.Width / 2;
         _targetCameraY = GraphCanvas.Height / 2;
         _targetZoom = 1.0;
-        UpdateProgressiveExpansion();
         StartCameraAnimation();
     }
 
