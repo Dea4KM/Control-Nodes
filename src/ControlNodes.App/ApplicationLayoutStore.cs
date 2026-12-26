@@ -15,14 +15,14 @@ internal sealed class SavedApplicationNode
     public string DisplayName { get; set; } = string.Empty;
     public string? Publisher { get; set; }
     public string? Version { get; set; }
-    public string ExecutablePath { get; set; } = string.Empty;
+    public string? ExecutablePath { get; set; }
     public double X { get; set; }
     public double Y { get; set; }
     public bool IsInstalled { get; set; } = true;
 
     public InstalledApplication ToInstalledApplication()
     {
-        return new InstalledApplication(DisplayName, Publisher, Version, ExecutablePath);
+        return new InstalledApplication(DisplayName, Publisher, Version, ExecutablePath, Id);
     }
 }
 
@@ -66,7 +66,6 @@ internal static class ApplicationLayoutStore
                     node is not null &&
                     !string.IsNullOrWhiteSpace(node.Id) &&
                     !string.IsNullOrWhiteSpace(node.DisplayName) &&
-                    !string.IsNullOrWhiteSpace(node.ExecutablePath) &&
                     double.IsFinite(node.X) &&
                     double.IsFinite(node.Y))
                 .GroupBy(node => node.Id, StringComparer.OrdinalIgnoreCase)
@@ -111,12 +110,19 @@ internal static class ApplicationLayoutStore
 
     public static string GetStableId(InstalledApplication application)
     {
-        // Display name + publisher + executable name survives versioned install
-        // directory changes while distinguishing most similarly named programs.
+        return !string.IsNullOrWhiteSpace(application.RegistryIdentity)
+            ? application.RegistryIdentity
+            : GetLegacyStableId(application);
+    }
+
+    public static string GetLegacyStableId(InstalledApplication application)
+    {
+        // Used only to migrate existing saved coordinates from the earlier
+        // display-name/publisher/executable-name identity format.
         var name = NormalizeIdentityPart(application.DisplayName);
         var publisher = NormalizeIdentityPart(application.Publisher ?? string.Empty);
         var executable = NormalizeIdentityPart(
-            Path.GetFileNameWithoutExtension(application.ExecutablePath));
+            Path.GetFileNameWithoutExtension(application.ExecutablePath ?? string.Empty));
 
         return $"{name}|{publisher}|{executable}";
     }
