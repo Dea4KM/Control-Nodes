@@ -435,45 +435,39 @@ public sealed partial class MainWindow : Window
 
         var centerX = _graphBaseSize / 2;
         var centerY = _graphBaseSize / 2;
-        var labelObstacles = new List<LabelObstacle>();
 
-        // Build labels first so their measured black-background bounds are known.
-        for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
+        // Measure the actual labels before choosing display positions. Stored
+        // positions remain the source of truth unless a connector is obstructed.
+        var labelBackgrounds = _applications
+            .Select(CreateApplicationLabel)
+            .ToList();
+        var labelSizes = labelBackgrounds
+            .Select(label => label.DesiredSize)
+            .ToList();
+        var displayPositions = ResolveConnectorSafePositions(_positions, labelSizes);
+
+        // Connectors remain straight. If a label blocks one, the conflicting
+        // node gets a nearby display-only position; its saved position is untouched.
+        for (var i = 0; i < displayPositions.Count; i++)
         {
-            labelObstacles.Add(DrawApplicationNode(
-                _applications[i],
-                centerX + _positions[i].X,
-                centerY + _positions[i].Y));
+            var connector = new Line
+            {
+                X1 = centerX,
+                Y1 = centerY,
+                X2 = centerX + displayPositions[i].X,
+                Y2 = centerY + displayPositions[i].Y,
+                Stroke = new SolidColorBrush(Color.FromArgb(95, 105, 117, 132)),
+                StrokeThickness = 1
+            };
+            GraphCanvas.Children.Add(connector);
         }
 
-        // Draw each system-to-app spoke as a shortest clear route. If a straight
-        // spoke would pass behind a label background, route it around that label.
-        for (var i = 0; i < _positions.Count; i++)
+        for (var i = 0; i < _applications.Count && i < displayPositions.Count; i++)
         {
-            var route = FindClearConnectorRoute(
-                new GraphPoint(centerX, centerY),
-                new GraphPoint(centerX + _positions[i].X, centerY + _positions[i].Y),
-                labelObstacles);
-
-            for (var pointIndex = 0; pointIndex < route.Count - 1; pointIndex++)
-            {
-                var start = route[pointIndex];
-                var end = route[pointIndex + 1];
-                var connector = new Line
-                {
-                    X1 = start.X,
-                    Y1 = start.Y,
-                    X2 = end.X,
-                    Y2 = end.Y,
-                    Stroke = new SolidColorBrush(Color.FromArgb(95, 105, 117, 132)),
-                    StrokeThickness = 1
-                };
-
-                // Keep connectors beneath node points and text while their paths
-                // stay outside the measured black label backgrounds.
-                Canvas.SetZIndex(connector, -1);
-                GraphCanvas.Children.Add(connector);
-            }
+            DrawApplicationNode(
+                labelBackgrounds[i],
+                centerX + displayPositions[i].X,
+                centerY + displayPositions[i].Y);
         }
 
         DrawSystemNode(centerX, centerY);
@@ -799,45 +793,18 @@ public sealed partial class MainWindow : Window
         GraphCanvas.Children.Add(node);
     }
 
-    private LabelObstacle DrawApplicationNode(InstalledApplication application, double centerX, double centerY)
+    private Border CreateApplicationLabel(InstalledApplication application)
     {
-        double S(double value) => value;
-
-        // Luminous point with a floating text label; no application card.
-        var halo = new Ellipse
-        {
-            Width = S(24),
-            Height = S(24),
-            Fill = new SolidColorBrush(Color.FromArgb(20, 214, 183, 122)),
-            Stroke = new SolidColorBrush(Color.FromArgb(95, 214, 183, 122)),
-            StrokeThickness = Math.Max(0.5, S(1))
-        };
-        Canvas.SetLeft(halo, centerX - S(12));
-        Canvas.SetTop(halo, centerY - S(12));
-        GraphCanvas.Children.Add(halo);
-
-        var star = new Ellipse
-        {
-            Width = S(8),
-            Height = S(8),
-            Fill = Brush(224, 192, 137),
-            Stroke = Brush(244, 227, 194),
-            StrokeThickness = Math.Max(0.5, S(1))
-        };
-        Canvas.SetLeft(star, centerX - S(4));
-        Canvas.SetTop(star, centerY - S(4));
-        GraphCanvas.Children.Add(star);
-
         var details = new StackPanel
         {
-            Spacing = S(2)
+            Spacing = 2
         };
 
         details.Children.Add(new TextBlock
         {
             Text = application.DisplayName,
-            MaxWidth = S(AppNodeWidth - 16),
-            FontSize = S(11),
+            MaxWidth = AppNodeWidth - 16,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = Brush(229, 228, 222),
             TextWrapping = TextWrapping.Wrap
@@ -848,8 +815,8 @@ public sealed partial class MainWindow : Window
             details.Children.Add(new TextBlock
             {
                 Text = application.Publisher,
-                MaxWidth = S(AppNodeWidth - 16),
-                FontSize = S(9),
+                MaxWidth = AppNodeWidth - 16,
+                FontSize = 9,
                 Foreground = Brush(143, 153, 165),
                 TextWrapping = TextWrapping.Wrap
             });
@@ -860,8 +827,8 @@ public sealed partial class MainWindow : Window
             details.Children.Add(new TextBlock
             {
                 Text = "INSTALLED ENTRY  ·  NO DIRECT LAUNCHER",
-                MaxWidth = S(AppNodeWidth - 16),
-                FontSize = S(8),
+                MaxWidth = AppNodeWidth - 16,
+                FontSize = 8,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brush(190, 155, 105),
                 TextWrapping = TextWrapping.Wrap
@@ -871,145 +838,242 @@ public sealed partial class MainWindow : Window
         var labelBackground = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0)),
-            CornerRadius = new CornerRadius(S(4)),
-            Padding = new Thickness(S(7), S(5), S(7), S(5)),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(7, 5, 7, 5),
             HorizontalAlignment = HorizontalAlignment.Center,
             Child = details
         };
-
-        // Keep a stable positioning host centered under the node point, while
-        // allowing the black background itself to shrink to the text's width.
-        var label = new Grid
-        {
-            Width = S(AppNodeWidth)
-        };
-        label.Children.Add(labelBackground);
-
-        // Measure the actual content-sized background. The graph's connector
-        // routing uses these bounds rather than the wider invisible label host.
-        labelBackground.Measure(new Windows.Foundation.Size(
-            AppNodeWidth,
-            double.PositiveInfinity));
-        var labelSize = labelBackground.DesiredSize;
-        var labelTop = centerY + S(12);
-        var labelBounds = new LabelObstacle(
-            centerX - labelSize.Width / 2,
-            labelTop,
-            centerX + labelSize.Width / 2,
-            labelTop + labelSize.Height);
 
         ToolTipService.SetToolTip(
             labelBackground,
             application.ExecutablePath ??
                 "Installed program entry. Windows did not expose a direct executable launcher.");
-        Canvas.SetLeft(label, centerX - S(AppNodeWidth / 2));
-        Canvas.SetTop(label, labelTop);
-        GraphCanvas.Children.Add(label);
 
-        return labelBounds;
+        // Measure at the same width used by the label host so collision checks
+        // match the content-sized black background that will actually be drawn.
+        labelBackground.Measure(new Windows.Foundation.Size(
+            AppNodeWidth,
+            double.PositiveInfinity));
+
+        return labelBackground;
     }
 
-    private static List<GraphPoint> FindClearConnectorRoute(
-        GraphPoint start,
-        GraphPoint end,
-        IReadOnlyList<LabelObstacle> labelObstacles)
+    private void DrawApplicationNode(Border labelBackground, double centerX, double centerY)
     {
-        const double clearance = 9;
-        var route = new List<GraphPoint> { start, end };
-        var maxDetours = Math.Max(12, labelObstacles.Count * 6);
-
-        // Resolve one obstruction at a time. Rechecking the resulting segments
-        // also handles a detour that approaches another label background.
-        for (var detourCount = 0; detourCount < maxDetours; detourCount++)
+        // Luminous point with a floating text label; no application card.
+        var halo = new Ellipse
         {
-            var insertedDetour = false;
+            Width = 24,
+            Height = 24,
+            Fill = new SolidColorBrush(Color.FromArgb(20, 214, 183, 122)),
+            Stroke = new SolidColorBrush(Color.FromArgb(95, 214, 183, 122)),
+            StrokeThickness = 1
+        };
+        Canvas.SetLeft(halo, centerX - 12);
+        Canvas.SetTop(halo, centerY - 12);
+        GraphCanvas.Children.Add(halo);
 
-            for (var segmentIndex = 0; segmentIndex < route.Count - 1 && !insertedDetour; segmentIndex++)
+        var star = new Ellipse
+        {
+            Width = 8,
+            Height = 8,
+            Fill = Brush(224, 192, 137),
+            Stroke = Brush(244, 227, 194),
+            StrokeThickness = 1
+        };
+        Canvas.SetLeft(star, centerX - 4);
+        Canvas.SetTop(star, centerY - 4);
+        GraphCanvas.Children.Add(star);
+
+        // The invisible host keeps every label centered on its node point;
+        // the black Border itself retains its measured, content-sized width.
+        var label = new Grid
+        {
+            Width = AppNodeWidth
+        };
+        label.Children.Add(labelBackground);
+        Canvas.SetLeft(label, centerX - AppNodeWidth / 2);
+        Canvas.SetTop(label, centerY + 12);
+        GraphCanvas.Children.Add(label);
+    }
+
+    private List<ScatterPosition> ResolveConnectorSafePositions(
+        IReadOnlyList<ScatterPosition> storedPositions,
+        IReadOnlyList<Windows.Foundation.Size> labelSizes)
+    {
+        var displayPositions = storedPositions.ToList();
+        if (displayPositions.Count < 2 || labelSizes.Count != displayPositions.Count)
+            return displayPositions;
+
+        // Search only when an actual connector intersects a different node's label.
+        // Adjustments affect this draw only; _positions and _layoutHistory are never changed.
+        const double gridStep = 24;
+        const int searchSteps = 15;
+        const int maxPasses = 3;
+
+        var offsets = new List<(double X, double Y, double DistanceSquared)>();
+        for (var xStep = -searchSteps; xStep <= searchSteps; xStep++)
+        {
+            for (var yStep = -searchSteps; yStep <= searchSteps; yStep++)
             {
-                var segmentStart = route[segmentIndex];
-                var segmentEnd = route[segmentIndex + 1];
+                if (xStep == 0 && yStep == 0)
+                    continue;
 
-                foreach (var labelBounds in labelObstacles)
+                var offsetX = xStep * gridStep;
+                var offsetY = yStep * gridStep;
+                var distanceSquared = offsetX * offsetX + offsetY * offsetY;
+
+                offsets.Add((offsetX, offsetY, distanceSquared));
+            }
+        }
+
+        // Sorting offsets means the first equally good solution is always the
+        // nearest one to the saved location.
+        offsets.Sort((left, right) => left.DistanceSquared.CompareTo(right.DistanceSquared));
+
+        for (var pass = 0; pass < maxPasses; pass++)
+        {
+            var changedThisPass = false;
+
+            for (var labelIndex = 0; labelIndex < displayPositions.Count; labelIndex++)
+            {
+                var currentLabelConflicts = CountLabelConnectorIntersections(
+                    labelIndex,
+                    displayPositions,
+                    labelSizes);
+
+                if (currentLabelConflicts == 0)
+                    continue;
+
+                var bestTotalConflicts = CountAllLabelConnectorIntersections(
+                    displayPositions,
+                    labelSizes);
+                var bestLabelConflicts = currentLabelConflicts;
+                var bestPosition = displayPositions[labelIndex];
+                var otherPositions = displayPositions
+                    .Where((_, index) => index != labelIndex)
+                    .ToList();
+
+                foreach (var offset in offsets)
                 {
-                    var obstacle = labelBounds.Inflate(clearance);
-                    if (!SegmentCrossesRectInterior(segmentStart, segmentEnd, obstacle))
-                        continue;
+                    var candidate = new ScatterPosition(
+                        displayPositions[labelIndex].X + offset.X,
+                        displayPositions[labelIndex].Y + offset.Y);
 
-                    if (!TryFindShortestDetour(
-                        segmentStart,
-                        segmentEnd,
-                        obstacle,
-                        out var firstWaypoint,
-                        out var secondWaypoint))
+                    if (!IsPositionAvailable(candidate, otherPositions) ||
+                        !IsInsideGraphBounds(candidate, labelSizes[labelIndex]))
                     {
                         continue;
                     }
 
-                    route.InsertRange(segmentIndex + 1, new[]
+                    var candidatePositions = displayPositions.ToList();
+                    candidatePositions[labelIndex] = candidate;
+
+                    var totalConflicts = CountAllLabelConnectorIntersections(
+                        candidatePositions,
+                        labelSizes);
+                    var labelConflicts = CountLabelConnectorIntersections(
+                        labelIndex,
+                        candidatePositions,
+                        labelSizes);
+
+                    // Prefer fewer collisions globally. If the total is tied,
+                    // prefer reducing collisions against this node's own label.
+                    if (totalConflicts < bestTotalConflicts ||
+                        (totalConflicts == bestTotalConflicts &&
+                         labelConflicts < bestLabelConflicts))
                     {
-                        firstWaypoint,
-                        secondWaypoint
-                    });
-                    insertedDetour = true;
-                    break;
+                        bestTotalConflicts = totalConflicts;
+                        bestLabelConflicts = labelConflicts;
+                        bestPosition = candidate;
+
+                        // Offsets are nearest-first, so zero conflicts is optimal.
+                        if (totalConflicts == 0)
+                            break;
+                    }
+                }
+
+                if (bestPosition != displayPositions[labelIndex])
+                {
+                    displayPositions[labelIndex] = bestPosition;
+                    changedThisPass = true;
                 }
             }
 
-            if (!insertedDetour)
+            if (!changedThisPass ||
+                CountAllLabelConnectorIntersections(displayPositions, labelSizes) == 0)
+            {
                 break;
+            }
         }
 
-        return route;
+        return displayPositions;
     }
 
-    private static bool TryFindShortestDetour(
-        GraphPoint start,
-        GraphPoint end,
-        LabelObstacle obstacle,
-        out GraphPoint firstWaypoint,
-        out GraphPoint secondWaypoint)
+    private bool IsInsideGraphBounds(
+        ScatterPosition position,
+        Windows.Foundation.Size labelSize)
     {
-        var candidates = new[]
+        const double edgeMargin = 24;
+        var center = _graphBaseSize / 2;
+        var labelLeft = center + position.X - labelSize.Width / 2;
+        var labelTop = center + position.Y + 12;
+
+        return center + position.X - 12 >= edgeMargin &&
+               center + position.X + 12 <= _graphBaseSize - edgeMargin &&
+               labelLeft >= edgeMargin &&
+               labelLeft + labelSize.Width <= _graphBaseSize - edgeMargin &&
+               labelTop >= edgeMargin &&
+               labelTop + labelSize.Height <= _graphBaseSize - edgeMargin;
+    }
+
+    private int CountAllLabelConnectorIntersections(
+        IReadOnlyList<ScatterPosition> positions,
+        IReadOnlyList<Windows.Foundation.Size> labelSizes)
+    {
+        var conflicts = 0;
+        for (var labelIndex = 0; labelIndex < positions.Count; labelIndex++)
         {
-            (First: new GraphPoint(obstacle.Left, obstacle.Top),
-             Second: new GraphPoint(obstacle.Right, obstacle.Top)),
-            (First: new GraphPoint(obstacle.Left, obstacle.Bottom),
-             Second: new GraphPoint(obstacle.Right, obstacle.Bottom)),
-            (First: new GraphPoint(obstacle.Left, obstacle.Top),
-             Second: new GraphPoint(obstacle.Left, obstacle.Bottom)),
-            (First: new GraphPoint(obstacle.Right, obstacle.Top),
-             Second: new GraphPoint(obstacle.Right, obstacle.Bottom))
-        };
-
-        var bestLength = double.PositiveInfinity;
-        firstWaypoint = default;
-        secondWaypoint = default;
-
-        foreach (var candidate in candidates)
-        {
-            // The chosen entry/exit legs must approach the rectangle from the
-            // outside. Travelling along its expanded edge is allowed.
-            if (SegmentCrossesRectInterior(start, candidate.First, obstacle) ||
-                SegmentCrossesRectInterior(candidate.First, candidate.Second, obstacle) ||
-                SegmentCrossesRectInterior(candidate.Second, end, obstacle))
-            {
-                continue;
-            }
-
-            var length =
-                Distance(start, candidate.First) +
-                Distance(candidate.First, candidate.Second) +
-                Distance(candidate.Second, end);
-
-            if (length >= bestLength)
-                continue;
-
-            bestLength = length;
-            firstWaypoint = candidate.First;
-            secondWaypoint = candidate.Second;
+            conflicts += CountLabelConnectorIntersections(labelIndex, positions, labelSizes);
         }
 
-        return !double.IsPositiveInfinity(bestLength);
+        return conflicts;
+    }
+
+    private int CountLabelConnectorIntersections(
+        int labelIndex,
+        IReadOnlyList<ScatterPosition> positions,
+        IReadOnlyList<Windows.Foundation.Size> labelSizes)
+    {
+        const double clearance = 8;
+        var center = _graphBaseSize / 2;
+        var labelPosition = positions[labelIndex];
+        var labelSize = labelSizes[labelIndex];
+        var labelTop = center + labelPosition.Y + 12;
+        var labelBounds = new LabelObstacle(
+            center + labelPosition.X - labelSize.Width / 2,
+            labelTop,
+            center + labelPosition.X + labelSize.Width / 2,
+            labelTop + labelSize.Height).Inflate(clearance);
+
+        var root = new GraphPoint(center, center);
+        var conflicts = 0;
+
+        for (var connectorIndex = 0; connectorIndex < positions.Count; connectorIndex++)
+        {
+            // A node's own connector terminates at its point above its own label.
+            if (connectorIndex == labelIndex)
+                continue;
+
+            var endpoint = new GraphPoint(
+                center + positions[connectorIndex].X,
+                center + positions[connectorIndex].Y);
+
+            if (SegmentCrossesRectInterior(root, endpoint, labelBounds))
+                conflicts++;
+        }
+
+        return conflicts;
     }
 
     private static bool SegmentCrossesRectInterior(
@@ -1061,13 +1125,6 @@ public sealed partial class MainWindow : Window
         entry = Math.Min(first, second);
         exit = Math.Max(first, second);
         return entry < exit;
-    }
-
-    private static double Distance(GraphPoint first, GraphPoint second)
-    {
-        var deltaX = first.X - second.X;
-        var deltaY = first.Y - second.Y;
-        return Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
     }
 
     private readonly record struct GraphPoint(double X, double Y);
