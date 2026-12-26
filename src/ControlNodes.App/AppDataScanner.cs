@@ -262,6 +262,11 @@ internal static class AppDataScanner
         if (normalizedName.Length >= 4)
             aliases.Add(normalizedName);
 
+        // q-prefixed products such as qBittorrent commonly store data under
+        // the unprefixed product stem (for example BitTorrentHelper).
+        if (normalizedName.Length >= 9 && normalizedName[0] == 'Q')
+            aliases.Add(normalizedName[1..]);
+
         // Include consecutive name phrases such as "MicrosoftEdge" and
         // "VisualStudio", which commonly appear as AppData directory names.
         for (var start = 0; start < words.Count; start++)
