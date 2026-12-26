@@ -94,9 +94,12 @@ public sealed partial class MainWindow : Window
                       ? $" (+{scanResult.UnresolvedLaunchTargets - 4} more)."
                       : ".");
 
+            var launchableCount = _applications.Count(application =>
+                !string.IsNullOrWhiteSpace(application.ExecutablePath));
+
             var scanMessage =
                 $"Control Panel entries: {scanResult.VisibleControlPanelEntries}. " +
-                $"Launchable apps: {_applications.Count}." +
+                $"Graph nodes: {_applications.Count}. Launchable: {launchableCount}." +
                 unresolvedSummary +
                 (newNodeCount == 0
                     ? " Saved node positions were kept."
@@ -154,6 +157,7 @@ public sealed partial class MainWindow : Window
             .Select(application => new
             {
                 Id = ApplicationLayoutStore.GetStableId(application),
+                LegacyId = ApplicationLayoutStore.GetLegacyStableId(application),
                 Application = application
             })
             .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
@@ -163,6 +167,15 @@ public sealed partial class MainWindow : Window
 
         var previouslyKnownIds = new HashSet<string>(
             _layoutHistory.Select(node => node.Id),
+            StringComparer.OrdinalIgnoreCase);
+        var legacyKnownIds = new HashSet<string>(
+            _layoutHistory.Select(node => ApplicationLayoutStore.GetLegacyStableId(
+                new InstalledApplication(
+                    node.DisplayName,
+                    node.Publisher,
+                    node.Version,
+                    node.ExecutablePath,
+                    string.Empty))),
             StringComparer.OrdinalIgnoreCase);
 
         if (initializeLayout)
@@ -190,28 +203,55 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            var discoveredIds = new HashSet<string>(
-                discovered.Select(item => item.Id),
-                StringComparer.OrdinalIgnoreCase);
-
-            // Remove applications that are no longer installed. Their coordinates
-            // become free space immediately; we do not reserve or archive old slots.
-            _layoutHistory.RemoveAll(node => !discoveredIds.Contains(node.Id));
-
             var savedById = _layoutHistory.ToDictionary(
                 node => node.Id,
                 StringComparer.OrdinalIgnoreCase);
 
-            // Only currently installed nodes occupy graph space.
-            var occupiedPositions = _layoutHistory
-                .Select(node => new ScatterPosition(node.X, node.Y))
-                .ToList();
+            // Migrate coordinates from the previous identity scheme so the
+            // existing graph doesn't get randomly rearranged by this scanner update.
+            var savedByLegacyId = _layoutHistory
+                .GroupBy(node => ApplicationLayoutStore.GetLegacyStableId(
+                    new InstalledApplication(
+                        node.DisplayName,
+                        node.Publisher,
+                        node.Version,
+                        node.ExecutablePath,
+                        string.Empty)),
+                    StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+
+            var matchedByNewId = new Dictionary<string, SavedApplicationNode>(
+                StringComparer.OrdinalIgnoreCase);
 
             foreach (var item in discovered)
             {
                 if (savedById.TryGetValue(item.Id, out var savedNode))
                 {
-                    // Update metadata without changing this node's saved coordinates.
+                    matchedByNewId[item.Id] = savedNode;
+                }
+                else if (savedByLegacyId.TryGetValue(item.LegacyId, out savedNode))
+                {
+                    // Upgrade the old saved ID in place while preserving coordinates.
+                    savedNode.Id = item.Id;
+                    matchedByNewId[item.Id] = savedNode;
+                }
+            }
+
+            // Only nodes present in the current live scan remain in the cache.
+            // Deleted programs' coordinates become available during this same scan.
+            var retainedNodes = matchedByNewId.Values.Distinct().ToList();
+            _layoutHistory.Clear();
+            _layoutHistory.AddRange(retainedNodes);
+
+            var occupiedPositions = retainedNodes
+                .Select(node => new ScatterPosition(node.X, node.Y))
+                .ToList();
+
+            foreach (var item in discovered)
+            {
+                if (matchedByNewId.TryGetValue(item.Id, out var savedNode))
+                {
+                    // Keep the existing location; update only current metadata.
                     savedNode.DisplayName = item.Application.DisplayName;
                     savedNode.Publisher = item.Application.Publisher;
                     savedNode.Version = item.Application.Version;
@@ -220,7 +260,7 @@ public sealed partial class MainWindow : Window
                     continue;
                 }
 
-                // New applications can use any space freed by the same scan.
+                // New installed entries are placed into a currently free gap.
                 var newPosition = FindNextFreePosition(occupiedPositions);
                 var newNode = new SavedApplicationNode
                 {
@@ -235,12 +275,13 @@ public sealed partial class MainWindow : Window
                 };
 
                 _layoutHistory.Add(newNode);
-                savedById.Add(item.Id, newNode);
+                matchedByNewId.Add(item.Id, newNode);
                 occupiedPositions.Add(newPosition);
             }
         }
 
-        // Keep the visible node order tied to the live scan, not cache insertion order.
+        // Every qualifying visible Programs and Features entry becomes a node,
+        // even when Windows does not expose a directly launchable executable.
         var installedById = _layoutHistory
             .ToDictionary(node => node.Id, StringComparer.OrdinalIgnoreCase);
 
@@ -256,8 +297,9 @@ public sealed partial class MainWindow : Window
             })
             .ToList();
 
-        // A reinstalled app is new if its previous removal was seen by a scan.
-        return discovered.Count(item => !previouslyKnownIds.Contains(item.Id));
+        return discovered.Count(item =>
+            !previouslyKnownIds.Contains(item.Id) &&
+            !legacyKnownIds.Contains(item.LegacyId));
     }
 
     private void UpdateGraphBounds(bool preserveCamera)
@@ -773,6 +815,19 @@ public sealed partial class MainWindow : Window
             });
         }
 
+        if (string.IsNullOrWhiteSpace(application.ExecutablePath))
+        {
+            details.Children.Add(new TextBlock
+            {
+                Text = "INSTALLED ENTRY  ·  NO DIRECT LAUNCHER",
+                Width = S(AppNodeWidth - 16),
+                FontSize = S(8),
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brush(190, 155, 105),
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+
         var label = new Border
         {
             Width = S(AppNodeWidth),
@@ -782,7 +837,10 @@ public sealed partial class MainWindow : Window
             Child = details
         };
 
-        ToolTipService.SetToolTip(label, application.ExecutablePath);
+        ToolTipService.SetToolTip(
+            label,
+            application.ExecutablePath ??
+                "Installed program entry. Windows did not expose a direct executable launcher.");
         Canvas.SetLeft(label, centerX - S(AppNodeWidth / 2));
         Canvas.SetTop(label, centerY + S(12));
         GraphCanvas.Children.Add(label);
