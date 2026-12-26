@@ -182,17 +182,19 @@ public sealed partial class MainWindow : Window
                     string.Empty))),
             StringComparer.OrdinalIgnoreCase);
 
+        var reconciledById = new Dictionary<string, SavedApplicationNode>(
+            StringComparer.OrdinalIgnoreCase);
+
         if (initializeLayout)
         {
             _positions = CreateScatterPositions(discovered.Count, out _spread);
-            _layoutHistory.Clear();
 
             for (var i = 0; i < discovered.Count; i++)
             {
                 var item = discovered[i];
                 var position = _positions[i];
 
-                _layoutHistory.Add(new SavedApplicationNode
+                reconciledById[item.Id] = new SavedApplicationNode
                 {
                     Id = item.Id,
                     DisplayName = item.Application.DisplayName,
@@ -202,69 +204,76 @@ public sealed partial class MainWindow : Window
                     X = position.X,
                     Y = position.Y,
                     IsInstalled = true
-                });
+                };
             }
         }
         else
         {
-            var savedById = _layoutHistory.ToDictionary(
-                node => node.Id,
-                StringComparer.OrdinalIgnoreCase);
-
-            // Migrate coordinates from the previous identity scheme so the
-            // existing graph doesn't get randomly rearranged by this scanner update.
-            var savedByLegacyId = _layoutHistory
-                .GroupBy(node => ApplicationLayoutStore.GetLegacyStableId(
-                    new InstalledApplication(
-                        node.DisplayName,
-                        node.Publisher,
-                        node.Version,
-                        node.ExecutablePath,
-                        string.Empty)),
-                    StringComparer.OrdinalIgnoreCase)
+            // A saved node may be claimed by only ONE discovered registry entry.
+            // This matters during migration because multiple registry entries can
+            // share the same old display-name/publisher/executable identity.
+            var savedById = _layoutHistory
+                .GroupBy(node => node.Id, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
 
-            var matchedByNewId = new Dictionary<string, SavedApplicationNode>(
-                StringComparer.OrdinalIgnoreCase);
+            var claimedNodes = new HashSet<SavedApplicationNode>();
 
+            // First preserve all exact registry-identity matches.
             foreach (var item in discovered)
             {
-                if (savedById.TryGetValue(item.Id, out var savedNode))
+                if (savedById.TryGetValue(item.Id, out var savedNode) &&
+                    claimedNodes.Add(savedNode))
                 {
-                    matchedByNewId[item.Id] = savedNode;
-                }
-                else if (savedByLegacyId.TryGetValue(item.LegacyId, out savedNode))
-                {
-                    // Upgrade the old saved ID in place while preserving coordinates.
-                    savedNode.Id = item.Id;
-                    matchedByNewId[item.Id] = savedNode;
+                    reconciledById[item.Id] = savedNode;
                 }
             }
 
-            // Only nodes present in the current live scan remain in the cache.
-            // Deleted programs' coordinates become available during this same scan.
-            var retainedNodes = matchedByNewId.Values.Distinct().ToList();
-            _layoutHistory.Clear();
-            _layoutHistory.AddRange(retainedNodes);
-
-            var occupiedPositions = retainedNodes
-                .Select(node => new ScatterPosition(node.X, node.Y))
-                .ToList();
+            // Then migrate old identities one-to-one. Never let a single saved node
+            // stand in for two different registry entries.
+            var legacyCandidates = _layoutHistory
+                .GroupBy(
+                    node => ApplicationLayoutStore.GetLegacyStableId(
+                        new InstalledApplication(
+                            node.DisplayName,
+                            node.Publisher,
+                            node.Version,
+                            node.ExecutablePath,
+                            string.Empty)),
+                    StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => group.ToList(),
+                    StringComparer.OrdinalIgnoreCase);
 
             foreach (var item in discovered)
             {
-                if (matchedByNewId.TryGetValue(item.Id, out var savedNode))
-                {
-                    // Keep the existing location; update only current metadata.
-                    savedNode.DisplayName = item.Application.DisplayName;
-                    savedNode.Publisher = item.Application.Publisher;
-                    savedNode.Version = item.Application.Version;
-                    savedNode.ExecutablePath = item.Application.ExecutablePath;
-                    savedNode.IsInstalled = true;
+                if (reconciledById.ContainsKey(item.Id))
                     continue;
-                }
 
-                // New installed entries are placed into a currently free gap.
+                if (!legacyCandidates.TryGetValue(item.LegacyId, out var candidates))
+                    continue;
+
+                var savedNode = candidates.FirstOrDefault(candidate => !claimedNodes.Contains(candidate));
+                if (savedNode is null)
+                    continue;
+
+                claimedNodes.Add(savedNode);
+                savedNode.Id = item.Id;
+                reconciledById[item.Id] = savedNode;
+            }
+
+            // Only nodes present in this live scan survive. Removed apps release
+            // their positions before new entries are placed.
+            var occupiedPositions = reconciledById.Values
+                .Select(node => new ScatterPosition(node.X, node.Y))
+                .ToList();
+
+            // Every remaining discovered entry gets its own fresh layout record.
+            foreach (var item in discovered)
+            {
+                if (reconciledById.ContainsKey(item.Id))
+                    continue;
+
                 var newPosition = FindNextFreePosition(occupiedPositions);
                 var newNode = new SavedApplicationNode
                 {
@@ -278,25 +287,35 @@ public sealed partial class MainWindow : Window
                     IsInstalled = true
                 };
 
-                _layoutHistory.Add(newNode);
-                matchedByNewId.Add(item.Id, newNode);
+                reconciledById.Add(item.Id, newNode);
                 occupiedPositions.Add(newPosition);
             }
         }
 
-        // Every qualifying visible Programs and Features entry becomes a node,
-        // even when Windows does not expose a directly launchable executable.
-        var installedById = _layoutHistory
-            .ToDictionary(node => node.Id, StringComparer.OrdinalIgnoreCase);
+        // Rebuild history from the completed one-to-one map. This invariant means
+        // every discovered ID has exactly one saved node before drawing starts.
+        _layoutHistory = discovered
+            .Select(item => reconciledById[item.Id])
+            .ToList();
+
+        foreach (var item in discovered)
+        {
+            var node = reconciledById[item.Id];
+            node.DisplayName = item.Application.DisplayName;
+            node.Publisher = item.Application.Publisher;
+            node.Version = item.Application.Version;
+            node.ExecutablePath = item.Application.ExecutablePath;
+            node.IsInstalled = true;
+        }
 
         _applications = discovered
-            .Select(item => installedById[item.Id].ToInstalledApplication())
+            .Select(item => reconciledById[item.Id].ToInstalledApplication())
             .ToArray();
 
         _positions = discovered
             .Select(item =>
             {
-                var node = installedById[item.Id];
+                var node = reconciledById[item.Id];
                 return new ScatterPosition(node.X, node.Y);
             })
             .ToList();
