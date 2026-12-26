@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blank Surface · Experiment</title>
+  <style>
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;background:#090e15;color:#dfe7ed;font-family:Inter,"Segoe UI",Arial,sans-serif}
+    .surface{height:100%;display:grid;place-items:center;position:relative;overflow:hidden;background:
+      radial-gradient(ellipse at 50% 45%,rgba(80,115,141,.13),transparent 50%),
+      linear-gradient(rgba(140,167,188,.035) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(140,167,188,.035) 1px,transparent 1px),#090e15;
+      background-size:auto,32px 32px,32px 32px,auto}
+    .center{text-align:center;max-width:440px;padding:28px}
+    .symbol{font-size:38px;color:#83b4d2;opacity:.72}
+    h1{font-size:13px;letter-spacing:.14em;margin:15px 0 9px}
+    p{font-size:10px;line-height:1.7;color:#788b9d;margin:0}
+    .corner{position:absolute;top:14px;left:15px;color:#5e7385;font-size:8px;letter-spacing:.14em}
+    .coordinates{position:absolute;right:15px;bottom:13px;color:#526476;font:8px ui-monospace,monospace}
+  </style>
+</head>
+<body>
+  <main class="surface">
+    <div class="corner">SCRATCH SURFACE / 00</div>
+    <div class="center">
+      <div class="symbol">◇</div>
+      <h1>ONE IDEA AT A TIME</h1>
+      <p>This surface intentionally starts empty. Use it when you want to test a new visual, layout, or interaction without inheriting components from another experiment.</p>
+    </div>
+    <div class="coordinates">BASEPLATE · EMPTY STAGE</div>
+  </main>
+</body>
+</html>
