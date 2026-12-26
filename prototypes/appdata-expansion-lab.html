@@ -79,7 +79,8 @@
         <div class="control"><label for="smoothing">Smoothing</label><input id="smoothing" type="range" min="45" max="260" step="5" value="115"><output id="smoothingValue">115 ms</output></div>
         <div class="actions">
           <button id="zoomOut" title="Zoom out">−</button>
-          <button id="reset" title="Reset graph">Reset</button>
+          <button id="fold" title="Fold the expanded AppData branch">Fold</button>
+          <button id="reset" title="Reset graph and camera">Reset</button>
           <button id="zoomIn" title="Zoom in">+</button>
         </div>
       </div>
@@ -88,7 +89,7 @@
     <section class="stage" id="stage" aria-label="Interactive AppData expansion prototype">
       <canvas id="graph"></canvas>
       <div class="stage-hud">
-        <div class="hud-pill">WHEEL ZOOM · DRAG PAN · PROGRESSIVE FOLDERS</div>
+        <div class="hud-pill">WHEEL ZOOM · DRAG PAN · EXPANSION STAYS OPEN</div>
         <div class="hud-pill readout" id="zoomValue">100%</div>
       </div>
       <div class="details">
@@ -338,39 +339,44 @@
         return best && bestDistance<= (kinds.includes("app")?APP_PICK_RADIUS:FOLDER_PICK_RADIUS) ? best : null;
       }
 
-      function updateExpansion() {
+      function updateExpansion(allowFocusChange=true) {
         const probe=focusMode==="pointer"?focusProbe:{x:width/2,y:height/2};
         const focusWorld=screenToWorld(probe,target);
         const oldApp=activeAppId, oldFolder=activeFolderId;
 
-        if(target.zoom<1.0) {
-          activeAppId=null;
-          activeFolderId=null;
-        } else if(target.zoom>=APP_REVEAL_ZOOM) {
-          const candidateApp=nearestNode(focusWorld,["app"]);
-          if(candidateApp && candidateApp.id!==activeAppId) {
-            activeAppId=candidateApp.id;
-            activeFolderId=null;
+        // Expansion is latched. Zooming out is a framing operation, not a
+        // collapse command, so only zoom-in and pan interactions may retarget
+        // the active app/folder. The full ancestry remains visible at any zoom.
+        if(allowFocusChange) {
+          if(target.zoom>=APP_REVEAL_ZOOM) {
+            const candidateApp=nearestNode(focusWorld,["app"]);
+            if(candidateApp && candidateApp.id!==activeAppId) {
+              activeAppId=candidateApp.id;
+              activeFolderId=null;
+            }
+          }
+
+          rebuildVisible();
+
+          if(activeAppId && target.zoom>=FOLDER_REVEAL_ZOOM) {
+            const candidateFolder=nearestNode(focusWorld,["scope","folder"]);
+            if(candidateFolder && candidateFolder.id!==activeFolderId) {
+              activeFolderId=candidateFolder.id;
+            }
           }
         }
 
         rebuildVisible();
-
-        if(activeAppId && target.zoom<FOLDER_REVEAL_ZOOM) {
-          activeFolderId=null;
-        } else if(activeAppId && target.zoom>=FOLDER_REVEAL_ZOOM) {
-          const candidateFolder=nearestNode(focusWorld,["scope","folder"]);
-          if(candidateFolder && candidateFolder.id!==activeFolderId) {
-            activeFolderId=candidateFolder.id;
-            rebuildVisible();
-          }
-        }
-
-        if(oldApp!==activeAppId || oldFolder!==activeFolderId) {
-          rebuildVisible();
-          draw();
-        }
+        if(oldApp!==activeAppId || oldFolder!==activeFolderId) draw();
         updateHud(focusWorld);
+      }
+
+      function foldExpansion() {
+        activeAppId=null;
+        activeFolderId=null;
+        rebuildVisible();
+        updateHud();
+        draw();
       }
 
       function updateHud(focusWorld=null) {
@@ -479,7 +485,7 @@
         target.x=anchor.x-(point.x-width/2)/next;
         target.y=anchor.y-(point.y-height/2)/next;
         focusProbe=point;focusMode="pointer";
-        updateExpansion();requestFrame();
+        updateExpansion(next>=target.zoom);requestFrame();
       }
 
       function pointerPosition(event) {
@@ -521,6 +527,7 @@
         activeAppId=null;activeFolderId=null;focusMode="center";
         rebuildVisible();updateHud();draw();requestFrame();
       }
+      document.getElementById("fold").addEventListener("click",foldExpansion);
       document.getElementById("reset").addEventListener("click",reset);
       stage.addEventListener("dblclick",reset);
       document.getElementById("zoomIn").addEventListener("click",()=>zoomAt({x:width/2,y:height/2},1.25));
