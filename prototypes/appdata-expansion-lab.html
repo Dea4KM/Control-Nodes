@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control Nodes — AppData Expansion Lab</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090c11;
+      --panel: #111720;
+      --line: #273241;
+      --text: #e8e5de;
+      --muted: #8e9aaa;
+      --gold: #d7b77d;
+      --blue: #9ab6d3;
+      --cyan: #7eb1cd;
+    }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body {
+      background: radial-gradient(ellipse at 50% 45%, rgba(35,48,65,.2), transparent 58%), var(--bg);
+      color: var(--text);
+      font: 14px/1.45 "Segoe UI", Inter, system-ui, sans-serif;
+    }
+    .shell { height: 100%; min-height: 430px; display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: 12px; padding: 18px 22px 14px; }
+    header, footer, .brand, .toolbar, .actions, .control, .legend { display: flex; align-items: center; }
+    header, footer { justify-content: space-between; gap: 18px; }
+    .brand { gap: 12px; min-width: 0; }
+    .mark { width: 34px; height: 34px; border: 1px solid #665b47; border-radius: 10px; display: grid; place-items: center; color: var(--gold); background: linear-gradient(145deg,#24231f,#111720); }
+    .eyebrow { color: #a5afbd; font-size: 9px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; }
+    h1 { font-size: 19px; line-height: 1.2; margin: 2px 0 0; font-weight: 650; }
+    .tag { border: 1px solid #3c4655; border-radius: 999px; padding: 5px 9px; color: #aeb8c6; font-size: 9px; font-weight: 700; letter-spacing: .13em; white-space: nowrap; }
+    .toolbar { gap: 9px; flex-wrap: wrap; justify-content: flex-end; }
+    .control { gap: 8px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: rgba(17,23,32,.88); min-height: 34px; }
+    .control label { color: #aab4c2; font-size: 10px; white-space: nowrap; }
+    input[type=range] { width: 84px; accent-color: var(--gold); }
+    output { color: var(--gold); font: 11px ui-monospace,Consolas,monospace; min-width: 36px; }
+    button { border: 1px solid #384454; border-radius: 8px; color: #d9dee6; background: #171f2a; height: 34px; min-width: 34px; padding: 0 10px; font: 600 11px "Segoe UI",system-ui,sans-serif; cursor: pointer; }
+    button:hover { background: #202b38; border-color: #667487; }
+    button:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+    .actions { gap: 5px; }
+    .stage { position: relative; min-height: 0; overflow: hidden; border: 1px solid #27313e; border-radius: 14px; background: radial-gradient(ellipse at 50% 50%,rgba(29,40,54,.38),transparent 64%),#0c1118; box-shadow: inset 0 1px 0 rgba(255,255,255,.025),0 18px 50px rgba(0,0,0,.22); touch-action: none; }
+    canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+    canvas.dragging { cursor: grabbing; }
+    .stage-hud { position: absolute; inset: 12px 13px auto; pointer-events: none; display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+    .hud-pill { padding: 6px 9px; border: 1px solid rgba(75,88,105,.55); border-radius: 7px; background: rgba(8,12,17,.78); color: #929eae; font-size: 9px; letter-spacing: .1em; font-weight: 650; backdrop-filter: blur(8px); }
+    .readout { color: var(--gold); font: 11px ui-monospace,Consolas,monospace; }
+    .details { position: absolute; left: 13px; bottom: 12px; max-width: min(460px,calc(100% - 26px)); padding: 9px 11px; border: 1px solid rgba(75,88,105,.6); border-radius: 8px; background: rgba(8,12,17,.82); backdrop-filter: blur(8px); pointer-events: none; }
+    .details .state { color: #d5c29e; font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .details .path { margin-top: 3px; color: #a5b1c0; font: 10px/1.4 ui-monospace,Consolas,monospace; overflow-wrap: anywhere; }
+    .legend { gap: 13px; flex-wrap: wrap; color: #8591a0; font-size: 9px; }
+    .legend span { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+    .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+    footer { color: #8591a0; font-size: 10px; }
+    footer strong { color: #bac3ce; font-weight: 600; }
+    kbd { padding: 2px 5px; border: 1px solid #374251; border-radius: 4px; background: #131a23; color: #b7c0cc; font: 10px ui-monospace,monospace; }
+    @media(max-width:800px) {
+      .shell { padding: 12px; gap: 9px; }
+      header { align-items: flex-start; flex-direction: column; }
+      .toolbar { justify-content: flex-start; width: 100%; }
+      footer { align-items: flex-start; flex-direction: column; gap: 6px; }
+      .stage-hud { inset: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="brand">
+        <div class="mark">⌘</div>
+        <div>
+          <div class="eyebrow">Control Nodes / Interaction Study</div>
+          <h1>AppData Expansion Lab</h1>
+        </div>
+        <span class="tag">SAMPLE DATA · NOT LIVE</span>
+      </div>
+      <div class="toolbar">
+        <div class="control"><label for="smoothing">Smoothing</label><input id="smoothing" type="range" min="45" max="260" step="5" value="115"><output id="smoothingValue">115 ms</output></div>
+        <div class="actions">
+          <button id="zoomOut" title="Zoom out">−</button>
+          <button id="reset" title="Reset graph">Reset</button>
+          <button id="zoomIn" title="Zoom in">+</button>
+        </div>
+      </div>
+    </header>
+
+    <section class="stage" id="stage" aria-label="Interactive AppData expansion prototype">
+      <canvas id="graph"></canvas>
+      <div class="stage-hud">
+        <div class="hud-pill">WHEEL ZOOM · DRAG PAN · PROGRESSIVE FOLDERS</div>
+        <div class="hud-pill readout" id="zoomValue">100%</div>
+      </div>
+      <div class="details">
+        <div class="state" id="stateText">System map · AppData collapsed</div>
+        <div class="path" id="pathText">Zoom into Edge to reveal Local, LocalLow and Roaming.</div>
+      </div>
+    </section>
+
+    <footer>
+      <div class="legend">
+        <span><i class="dot" style="background:#d7b77d"></i> System</span>
+        <span><i class="dot" style="background:#9ab6d3"></i> Installed app</span>
+        <span><i class="dot" style="background:#7eb1cd"></i> AppData folder</span>
+        <span><kbd>Wheel</kbd> zoom towards pointer</span>
+        <span><kbd>Drag</kbd> pan</span>
+      </div>
+      <div><strong>Test:</strong> Edge → Roaming → Discord → Cache</div>
+    </footer>
+  </main>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const canvas = document.getElementById("graph");
+      const stage = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+      const smoothingInput = document.getElementById("smoothing");
+      const smoothingValue = document.getElementById("smoothingValue");
+      const zoomValue = document.getElementById("zoomValue");
+      const stateText = document.getElementById("stateText");
+      const pathText = document.getElementById("pathText");
+
+      const MIN_ZOOM = 0.35;
+      const MAX_ZOOM = 4;
+      const APP_REVEAL_ZOOM = 1.08;
+      const FOLDER_REVEAL_ZOOM = 1.42;
+      const APP_PICK_RADIUS = 175;
+      const FOLDER_PICK_RADIUS = 155;
+      const nodes = new Map();
+
+      function addNode(node) { nodes.set(node.id, node); return node; }
+      function addFolder(id, name, parentId, depth, appId) {
+        const parent = nodes.get(parentId);
+        return addNode({
+          id, name, kind: "folder", parentId, depth, appId,
+          path: parent.path + "\\" + name,
+          x: 0, y: 0, color: "#7eb1cd"
+        });
+      }
+
+      addNode({ id:"system", name:"SYSTEM", kind:"system", x:0, y:0, color:"#d7b77d" });
+      const apps = [
+        addNode({ id:"edge", name:"Microsoft Edge", kind:"app", x:-440, y:-100, color:"#9ab6d3", detail:"Browser" }),
+        addNode({ id:"discord", name:"Discord", kind:"app", x:330, y:-300, color:"#a8b8df", detail:"Communication" }),
+        addNode({ id:"steam", name:"Steam", kind:"app", x:-300, y:340, color:"#a3bbce", detail:"Games" }),
+        addNode({ id:"visual-studio", name:"Visual Studio", kind:"app", x:430, y:310, color:"#c2a5dd", detail:"Development" }),
+        addNode({ id:"terminal", name:"Windows Terminal", kind:"app", x:80, y:-440, color:"#a5c9bd", detail:"Development" })
+      ];
+
+      const scopes = [];
+      const rootsByApp = new Map();
+      for (const app of apps) {
+        const appRoots = [
+          addNode({ id:app.id+":local", name:"Local", kind:"scope", parentId:app.id, appId:app.id, depth:0, path:"AppData\\Local", x:app.x+360, y:app.y-205, color:"#7eb1cd" }),
+          addNode({ id:app.id+":locallow", name:"LocalLow", kind:"scope", parentId:app.id, appId:app.id, depth:0, path:"AppData\\LocalLow", x:app.x+400, y:app.y, color:"#7eb1cd" }),
+          addNode({ id:app.id+":roaming", name:"Roaming", kind:"scope", parentId:app.id, appId:app.id, depth:0, path:"AppData\\Roaming", x:app.x+360, y:app.y+205, color:"#7eb1cd" })
+        ];
+        rootsByApp.set(app.id, appRoots);
+        scopes.push(...appRoots);
+      }
+
+      // Sample folders are intentionally small and hand-labelled. This tests
+      // progressive visibility, not the completeness of a real Windows scan.
+      const edgeRoots = rootsByApp.get("edge");
+      const edgeLocal = edgeRoots[0];
+      const edgeLow = edgeRoots[1];
+      const edgeRoaming = edgeRoots[2];
+      const edgeMicrosoft = addFolder("edge-local-microsoft","Microsoft",edgeLocal.id,1,"edge");
+      const edgePackages = addFolder("edge-local-packages","Packages",edgeLocal.id,1,"edge");
+      const edgeTemp = addFolder("edge-local-temp","Temp",edgeLocal.id,1,"edge");
+      const edgeUserData = addFolder("edge-microsoft-edge","Edge",edgeMicrosoft.id,2,"edge");
+      const edgeProfiles = addFolder("edge-user-data","User Data",edgeUserData.id,3,"edge");
+      const edgeDefault = addFolder("edge-default","Default",edgeProfiles.id,4,"edge");
+      addFolder("edge-cache","Cache",edgeDefault.id,5,"edge");
+      addFolder("edge-code-cache","Code Cache",edgeDefault.id,5,"edge");
+      addFolder("edge-gpu-cache","GPUCache",edgeDefault.id,5,"edge");
+      addFolder("edge-local-state","Local State",edgeProfiles.id,4,"edge");
+      addFolder("edge-locallow-microsoft","Microsoft",edgeLow.id,1,"edge");
+      addFolder("edge-locallow-edge","Edge",edgeLow.id,1,"edge");
+      addFolder("edge-roaming-microsoft","Microsoft",edgeRoaming.id,1,"edge");
+      addFolder("edge-roaming-extensions","Extensions",edgeRoaming.id,1,"edge");
+      addFolder("edge-roaming-policies","Policies",edgeRoaming.id,1,"edge");
+
+      const discordRoots = rootsByApp.get("discord");
+      const discordRoaming = discordRoots[2];
+      const discordFolder = addFolder("discord-roaming","discord",discordRoaming.id,1,"discord");
+      const discordCache = addFolder("discord-cache","Cache",discordFolder.id,2,"discord");
+      addFolder("discord-code-cache","Code Cache",discordFolder.id,2,"discord");
+      addFolder("discord-gpu-cache","GPUCache",discordFolder.id,2,"discord");
+      addFolder("discord-local-storage","Local Storage",discordFolder.id,2,"discord");
+      addFolder("discord-leveldb","leveldb",discordLocalStorageId(),3,"discord");
+
+      function discordLocalStorageId() { return "discord-local-storage"; }
+
+      addFolder("steam-local-valve","Valve",rootsByApp.get("steam")[0].id,1,"steam");
+      addFolder("steam-roaming-steam","Steam",rootsByApp.get("steam")[2].id,1,"steam");
+      addFolder("vs-roaming-microsoft","Microsoft",rootsByApp.get("visual-studio")[2].id,1,"visual-studio");
+      addFolder("vs-local-packages","Packages",rootsByApp.get("visual-studio")[0].id,1,"visual-studio");
+      addFolder("terminal-local-packages","Packages",rootsByApp.get("terminal")[0].id,1,"terminal");
+
+      const current = { x:0, y:0, zoom:0.78 };
+      const target = { x:0, y:0, zoom:0.78 };
+      let width=1, height=1, dpr=1, raf=0, lastFrame=0;
+      let dragging=false, activePointer=-1, lastPointer={x:0,y:0};
+      let focusProbe={x:0,y:0}, focusMode="center";
+      let activeAppId=null, activeFolderId=null;
+      let visibleNodes=[], visibleIds=new Set(), positions=new Map();
+
+      const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
+      const tau=()=>Number(smoothingInput.value);
+      const screenToWorld=(p,camera)=>({x:camera.x+(p.x-width/2)/camera.zoom,y:camera.y+(p.y-height/2)/camera.zoom});
+      const worldToScreen=(p,camera=current)=>({x:width/2+(p.x-camera.x)*camera.zoom,y:height/2+(p.y-camera.y)*camera.zoom});
+
+      function resize() {
+        const rect=stage.getBoundingClientRect();
+        width=Math.max(1,rect.width); height=Math.max(1,rect.height);
+        dpr=Math.min(window.devicePixelRatio||1,2);
+        canvas.width=Math.round(width*dpr); canvas.height=Math.round(height*dpr);
+        ctx.setTransform(dpr,0,0,dpr,0,0);
+        draw();
+      }
+
+      function childrenOf(parentId) {
+        return [...nodes.values()].filter(node=>node.parentId===parentId);
+      }
+
+      function getAncestry(folderId) {
+        const chain=[];
+        let cursor=nodes.get(folderId);
+        while(cursor && cursor.kind!=="app") {
+          chain.push(cursor);
+          cursor=cursor.parentId ? nodes.get(cursor.parentId) : null;
+        }
+        return chain.reverse();
+      }
+
+      function rebuildVisible() {
+        visibleIds=new Set(["system",...apps.map(app=>app.id)]);
+        positions=new Map();
+        for(const app of apps) positions.set(app.id,{x:app.x,y:app.y});
+
+        if(!activeAppId) {
+          visibleNodes=[...visibleIds].map(id=>nodes.get(id));
+          return;
+        }
+
+        const app=nodes.get(activeAppId);
+        const roots=rootsByApp.get(activeAppId)||[];
+        for(const root of roots) {
+          visibleIds.add(root.id);
+          positions.set(root.id,{x:root.x,y:root.y});
+        }
+
+        if(activeFolderId) {
+          const ancestry=getAncestry(activeFolderId);
+          for(const parent of ancestry) {
+            if(!positions.has(parent.id)) continue;
+            const children=childrenOf(parent.id);
+            const parentPos=positions.get(parent.id);
+            const angleBase=stableAngle(parent.id);
+            children.forEach((child,index)=>{
+              const angle=angleBase+index*2.399963229728653;
+              const radius=parent.kind==="scope" ? 280+Math.sqrt(index)*38 : 225+Math.sqrt(index)*32;
+              const direction=parent.x < app.x+250 ? 1 : 1;
+              const p={x:parentPos.x+Math.cos(angle)*radius*direction,y:parentPos.y+Math.sin(angle)*radius};
+              positions.set(child.id,p);
+              visibleIds.add(child.id);
+            });
+          }
+        }
+
+        visibleNodes=[...visibleIds].map(id=>nodes.get(id)).filter(Boolean);
+      }
+
+      function stableAngle(value) {
+        let hash=2166136261;
+        for(let i=0;i<value.length;i++){ hash^=value.charCodeAt(i); hash=Math.imul(hash,16777619); }
+        return (hash>>>0)/4294967295*Math.PI*2;
+      }
+
+      function nearestNode(worldPoint,kinds,excludeId=null) {
+        let best=null, bestDistance=Infinity;
+        for(const node of visibleNodes) {
+          if(!kinds.includes(node.kind)||node.id===excludeId) continue;
+          const p=positions.get(node.id)||node;
+          const dx=(p.x-worldPoint.x)*target.zoom;
+          const dy=(p.y-worldPoint.y)*target.zoom;
+          const distance=Math.hypot(dx,dy);
+          if(distance<bestDistance){bestDistance=distance;best=node;}
+        }
+        return best && bestDistance<= (kinds.includes("app")?APP_PICK_RADIUS:FOLDER_PICK_RADIUS) ? best : null;
+      }
+
+      function updateExpansion() {
+        const probe=focusMode==="pointer"?focusProbe:{x:width/2,y:height/2};
+        const focusWorld=screenToWorld(probe,target);
+        const oldApp=activeAppId, oldFolder=activeFolderId;
+
+        if(target.zoom<1.0) {
+          activeAppId=null;
+          activeFolderId=null;
+        } else if(target.zoom>=APP_REVEAL_ZOOM) {
+          const candidateApp=nearestNode(focusWorld,["app"]);
+          if(candidateApp && candidateApp.id!==activeAppId) {
+            activeAppId=candidateApp.id;
+            activeFolderId=null;
+          }
+        }
+
+        rebuildVisible();
+
+        if(activeAppId && target.zoom<FOLDER_REVEAL_ZOOM) {
+          activeFolderId=null;
+        } else if(activeAppId && target.zoom>=FOLDER_REVEAL_ZOOM) {
+          const candidateFolder=nearestNode(focusWorld,["scope","folder"]);
+          if(candidateFolder && candidateFolder.id!==activeFolderId) {
+            activeFolderId=candidateFolder.id;
+            rebuildVisible();
+          }
+        }
+
+        if(oldApp!==activeAppId || oldFolder!==activeFolderId) {
+          rebuildVisible();
+          draw();
+        }
+        updateHud(focusWorld);
+      }
+
+      function updateHud(focusWorld=null) {
+        const app=activeAppId?nodes.get(activeAppId):null;
+        const folder=activeFolderId?nodes.get(activeFolderId):null;
+        if(!app) {
+          stateText.textContent="System map · AppData collapsed";
+          pathText.textContent="Zoom into or pan to Microsoft Edge to reveal Local, LocalLow and Roaming.";
+        } else if(!folder) {
+          stateText.textContent=app.name+" · AppData areas open";
+          pathText.textContent="AppData\\"+app.name+"\\[Local | LocalLow | Roaming] — zoom into one area to expand it.";
+        } else {
+          stateText.textContent=app.name+" · "+folder.name+" expanded";
+          pathText.textContent=folder.path+" — "+childrenOf(folder.id).length+" direct child folder(s)";
+        }
+        zoomValue.textContent=Math.round(current.zoom*100)+"%";
+      }
+
+      function requestFrame(){if(!raf)raf=requestAnimationFrame(tick);}
+      function tick(timestamp) {
+        raf=0;
+        const dt=lastFrame?Math.min(64,timestamp-lastFrame):16.67;
+        lastFrame=timestamp;
+        const blend=1-Math.exp(-dt/tau());
+        current.x+=(target.x-current.x)*blend;
+        current.y+=(target.y-current.y)*blend;
+        current.zoom=Math.exp(Math.log(current.zoom)+(Math.log(target.zoom)-Math.log(current.zoom))*blend);
+        const settled=Math.abs(target.x-current.x)<.015&&Math.abs(target.y-current.y)<.015&&Math.abs(target.zoom-current.zoom)<.00008;
+        if(settled){current.x=target.x;current.y=target.y;current.zoom=target.zoom;}
+        draw();
+        if(!settled)raf=requestAnimationFrame(tick); else lastFrame=0;
+      }
+
+      function drawGrid() {
+        const left=current.x-width/(2*current.zoom), right=current.x+width/(2*current.zoom);
+        const top=current.y-height/(2*current.zoom), bottom=current.y+height/(2*current.zoom);
+        const step=100;
+        ctx.beginPath(); ctx.strokeStyle="rgba(132,151,174,.07)"; ctx.lineWidth=1/current.zoom;
+        for(let x=Math.floor(left/step)*step;x<=right;x+=step){ctx.moveTo(x,top);ctx.lineTo(x,bottom);}
+        for(let y=Math.floor(top/step)*step;y<=bottom;y+=step){ctx.moveTo(left,y);ctx.lineTo(right,y);}
+        ctx.stroke();
+      }
+
+      function drawConnector(a,b,index) {
+        const dx=b.x-a.x,dy=b.y-a.y,len=Math.max(1,Math.hypot(dx,dy));
+        const bend=(index%2?1:-1)*Math.min(55,Math.max(20,len*.07));
+        const c={x:(a.x+b.x)/2-dy/len*bend,y:(a.y+b.y)/2+dx/len*bend};
+        ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.quadraticCurveTo(c.x,c.y,b.x,b.y);
+        ctx.strokeStyle="rgba(126,145,166,.38)";ctx.lineWidth=1/current.zoom;ctx.stroke();
+        const t=.5,inv=1-t;
+        const mid={x:inv*inv*a.x+2*inv*t*c.x+t*t*b.x,y:inv*inv*a.y+2*inv*t*c.y+t*t*b.y};
+        ctx.beginPath();ctx.arc(mid.x,mid.y,2.1/current.zoom,0,Math.PI*2);ctx.fillStyle="rgba(214,183,122,.65)";ctx.fill();
+      }
+
+      function drawNode(node) {
+        const p=positions.get(node.id)||node;
+        const isRoot=node.kind==="system", isApp=node.kind==="app";
+        const halo=isRoot?34:isApp?25:17, star=isRoot?8:isApp?6:4.7;
+        const glow=ctx.createRadialGradient(p.x,p.y,1,p.x,p.y,halo);
+        glow.addColorStop(0,node.color+(isRoot?"55":"40"));glow.addColorStop(1,node.color+"00");
+        ctx.fillStyle=glow;ctx.beginPath();ctx.arc(p.x,p.y,halo,0,Math.PI*2);ctx.fill();
+        ctx.beginPath();ctx.arc(p.x,p.y,star,0,Math.PI*2);ctx.fillStyle=node.color;ctx.fill();
+        ctx.lineWidth=1/current.zoom;ctx.strokeStyle=isRoot?"#f0d7a8":"#dce4ec";ctx.stroke();
+
+        const label=node.name;
+        ctx.font=(isRoot?"700 13px":"600 10px")+" Segoe UI,sans-serif";
+        const textWidth=ctx.measureText(label).width;
+        const w=Math.min(220,Math.max(isRoot?142:94,textWidth+18));
+        const h=isRoot?42:34, x=p.x-w/2,y=p.y+(isRoot?14:11);
+        ctx.beginPath();ctx.roundRect(x,y,w,h,5);ctx.fillStyle="rgba(10,15,22,.94)";ctx.fill();
+        ctx.strokeStyle="rgba(75,88,105,.55)";ctx.lineWidth=.8/current.zoom;ctx.stroke();
+        ctx.textAlign="center";ctx.textBaseline="middle";
+        ctx.fillStyle=isRoot?"#eee8dc":isApp?"#e2e7ed":"#cee0e9";
+        ctx.font=(isRoot?"700 13px":"600 10px")+" Segoe UI,sans-serif";
+        ctx.fillText(label,p.x,y+(isRoot?14:12));
+        if(isApp||node.kind==="scope") {
+          ctx.fillStyle="#8999aa";ctx.font="9px Segoe UI,sans-serif";
+          ctx.fillText(isApp?(node.detail||"Installed application"):"APPDATA AREA",p.x,y+(isRoot?30:25));
+        } else if(node.kind==="folder") {
+          ctx.fillStyle="#8999aa";ctx.font="8px Segoe UI,sans-serif";
+          ctx.fillText("FOLDER",p.x,y+25);
+        }
+      }
+
+      function draw() {
+        ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);
+        ctx.fillStyle="#0c1118";ctx.fillRect(0,0,width,height);
+        ctx.save();ctx.translate(width/2,height/2);ctx.scale(current.zoom,current.zoom);ctx.translate(-current.x,-current.y);
+        drawGrid();
+
+        let edgeIndex=0;
+        for(const node of visibleNodes) {
+          if(node.kind==="app") drawConnector({x:0,y:0},node,edgeIndex++);
+          else if(node.kind==="scope"&&node.appId===activeAppId) drawConnector(nodes.get(node.parentId),positions.get(node.id),edgeIndex++);
+          else if(node.kind==="folder") drawConnector(positions.get(node.parentId)||nodes.get(node.parentId),positions.get(node.id),edgeIndex++);
+        }
+        for(const node of visibleNodes) drawNode(node);
+        ctx.restore();
+        zoomValue.textContent=Math.round(current.zoom*100)+"%";
+      }
+
+      function zoomAt(point,factor) {
+        const anchor=screenToWorld(point,target);
+        const next=clamp(target.zoom*factor,MIN_ZOOM,MAX_ZOOM);
+        target.zoom=next;
+        target.x=anchor.x-(point.x-width/2)/next;
+        target.y=anchor.y-(point.y-height/2)/next;
+        focusProbe=point;focusMode="pointer";
+        updateExpansion();requestFrame();
+      }
+
+      function pointerPosition(event) {
+        const rect=canvas.getBoundingClientRect();
+        return {x:event.clientX-rect.left,y:event.clientY-rect.top};
+      }
+
+      canvas.addEventListener("wheel",event=>{
+        event.preventDefault();
+        let delta=event.deltaY;
+        if(event.deltaMode===WheelEvent.DOM_DELTA_LINE)delta*=16;
+        if(event.deltaMode===WheelEvent.DOM_DELTA_PAGE)delta*=height;
+        zoomAt(pointerPosition(event),Math.exp(-delta*.00135));
+      },{passive:false});
+
+      canvas.addEventListener("pointerdown",event=>{
+        if(event.button!==0)return;
+        dragging=true;activePointer=event.pointerId;lastPointer=pointerPosition(event);
+        canvas.setPointerCapture(event.pointerId);canvas.classList.add("dragging");
+      });
+      canvas.addEventListener("pointermove",event=>{
+        if(!dragging||event.pointerId!==activePointer)return;
+        const p=pointerPosition(event),dx=p.x-lastPointer.x,dy=p.y-lastPointer.y;
+        target.x-=dx/target.zoom;target.y-=dy/target.zoom;lastPointer=p;
+        focusMode="center";focusProbe={x:width/2,y:height/2};
+        updateExpansion();requestFrame();
+      });
+      function endDrag(event) {
+        if(event.pointerId!==activePointer)return;
+        dragging=false;activePointer=-1;canvas.classList.remove("dragging");
+      }
+      canvas.addEventListener("pointerup",endDrag);
+      canvas.addEventListener("pointercancel",endDrag);
+      canvas.addEventListener("lostpointercapture",()=>{dragging=false;activePointer=-1;canvas.classList.remove("dragging");});
+
+      function reset() {
+        target.x=0;target.y=0;target.zoom=.78;
+        current.x=0;current.y=0;current.zoom=.78;
+        activeAppId=null;activeFolderId=null;focusMode="center";
+        rebuildVisible();updateHud();draw();requestFrame();
+      }
+      document.getElementById("reset").addEventListener("click",reset);
+      stage.addEventListener("dblclick",reset);
+      document.getElementById("zoomIn").addEventListener("click",()=>zoomAt({x:width/2,y:height/2},1.25));
+      document.getElementById("zoomOut").addEventListener("click",()=>zoomAt({x:width/2,y:height/2},1/1.25));
+      smoothingInput.addEventListener("input",()=>{smoothingValue.value=smoothingInput.value+" ms";requestFrame();});
+
+      new ResizeObserver(resize).observe(stage);
+      rebuildVisible();updateHud();resize();
+    })();
+  </script>
+</body>
+</html>
