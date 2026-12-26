@@ -770,7 +770,7 @@ public sealed partial class MainWindow : Window
         {
             Width = S(252),
             Height = S(138),
-            Background = Brush(25, 29, 36),
+            Background = Brush(0, 0, 0),
             BorderBrush = Brush(139, 119, 86),
             BorderThickness = new Thickness(S(1.5)),
             CornerRadius = new CornerRadius(S(12)),
@@ -854,7 +854,7 @@ public sealed partial class MainWindow : Window
         var label = new Border
         {
             Width = S(AppNodeWidth),
-            Background = new SolidColorBrush(Color.FromArgb(178, 14, 18, 24)),
+            Background = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0)),
             CornerRadius = new CornerRadius(S(4)),
             Padding = new Thickness(S(7), S(5), S(7), S(5)),
             Child = details
