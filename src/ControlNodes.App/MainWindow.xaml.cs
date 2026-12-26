@@ -158,7 +158,7 @@ public sealed partial class MainWindow : Window
                 duplicateSummary +
                 unresolvedSummary +
                 appDataSummary +
-                " Zoom into an app to reveal its Local, LocalLow and Roaming areas; zoom into a folder to expand it." +
+                " Zoom into an app to reveal its Local, LocalLow and Roaming areas; zoom into a folder to expand it. Zooming out preserves the open path; use FOLD APPDATA to close it." +
                 (newNodeCount == 0
                     ? " Saved Layer 2 positions were kept."
                     : $" Added {newNodeCount} new app node(s); existing app nodes stayed in place.");
@@ -1283,6 +1283,7 @@ public sealed partial class MainWindow : Window
         BuildVisibleAppDataLayout();
         UpdateGraphBounds(preserveCamera: true);
         DrawGraph(centerView: false);
+        ApplyCameraTransform();
     }
 
     private void ResetViewButton_Click(object sender, RoutedEventArgs e)
