@@ -883,7 +883,17 @@ public sealed partial class MainWindow : Window
             }
             else if (currentApplicationDistance > AppDataApplicationFocusRadius * 2)
             {
-                nextApplicationId = null;
+                // Once the camera has entered an AppData branch, the parent
+                // application is expected to move off-screen as the user zooms
+                // deeper. Keep that branch alive while any visible folder is
+                // still near the camera or the active zoom pointer.
+                var branchIsStillInReach = _focusedAppDataDirectoryId is not null &&
+                    _visibleAppDataDirectories.Any(directory =>
+                        _appDataPositions.TryGetValue(directory.Id, out var position) &&
+                        GetScreenDistance(position) <= AppDataFolderFocusRadius * 2.25);
+
+                if (!branchIsStillInReach)
+                    nextApplicationId = null;
             }
 
             if (!string.Equals(
