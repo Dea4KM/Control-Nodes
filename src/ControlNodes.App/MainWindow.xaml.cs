@@ -554,23 +554,23 @@ public sealed partial class MainWindow : Window
         if (!_pointerHandlersAttached)
         {
             // Capture input on the canvas before it can become normal ScrollViewer scrolling.
-            GraphCanvas.AddHandler(
+            GraphViewport.AddHandler(
                 UIElement.PointerWheelChangedEvent,
                 new PointerEventHandler(GraphScrollViewer_PointerWheelChanged),
                 true);
-            GraphCanvas.AddHandler(
+            GraphViewport.AddHandler(
                 UIElement.PointerPressedEvent,
                 new PointerEventHandler(GraphCanvas_PointerPressed),
                 true);
-            GraphCanvas.AddHandler(
+            GraphViewport.AddHandler(
                 UIElement.PointerMovedEvent,
                 new PointerEventHandler(GraphCanvas_PointerMoved),
                 true);
-            GraphCanvas.AddHandler(
+            GraphViewport.AddHandler(
                 UIElement.PointerReleasedEvent,
                 new PointerEventHandler(GraphCanvas_PointerReleased),
                 true);
-            GraphCanvas.AddHandler(
+            GraphViewport.AddHandler(
                 UIElement.PointerCanceledEvent,
                 new PointerEventHandler(GraphCanvas_PointerReleased),
                 true);
@@ -600,7 +600,7 @@ public sealed partial class MainWindow : Window
         _isPanning = true;
         _activePointerId = e.Pointer.PointerId;
         _lastPointerPosition = point.Position;
-        GraphCanvas.CapturePointer(e.Pointer);
+        GraphViewport.CapturePointer(e.Pointer);
         e.Handled = true;
     }
 
@@ -627,7 +627,7 @@ public sealed partial class MainWindow : Window
             return;
 
         _isPanning = false;
-        GraphCanvas.ReleasePointerCapture(e.Pointer);
+        GraphViewport.ReleasePointerCapture(e.Pointer);
         e.Handled = true;
     }
 
