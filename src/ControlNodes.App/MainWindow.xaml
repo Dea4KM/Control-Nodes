@@ -83,6 +83,7 @@
             </Grid>
 
             <Border
+                x:Name="GraphViewport"
                 Grid.Row="2"
                 Background="#0D121A"
                 BorderBrush="#252D38"
