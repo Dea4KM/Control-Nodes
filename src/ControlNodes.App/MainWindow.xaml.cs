@@ -744,26 +744,75 @@ public sealed partial class MainWindow : Window
         if (applicationIndex < 0)
             return;
 
-        // A scope is eligible only when the scanner found at least one folder
-        // actually matched to this application inside that scope.
-        var matchingScopes = _appDataDirectories
+        var directoriesById = _appDataDirectories.ToDictionary(
+            directory => directory.Id,
+            StringComparer.OrdinalIgnoreCase);
+
+        // A scope is eligible only when the scanner found a directory that
+        // actually matches this application inside that Local/LocalLow/Roaming tree.
+        var matchedDirectories = _appDataDirectories
             .Where(directory =>
                 !directory.IsScopeRoot &&
                 directory.RelatedApplicationIds.Contains(
                     _focusedApplicationId,
                     StringComparer.OrdinalIgnoreCase))
+            .ToArray();
+
+        if (matchedDirectories.Length == 0)
+            return;
+
+        var matchingScopes = matchedDirectories
             .Select(directory => directory.Scope)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        if (matchingScopes.Count == 0)
-            return;
+        // Keep only the real path from each scope root to the matched app folder,
+        // plus the descendants beneath that matched folder. Do not expose every
+        // unrelated folder that happens to share the same Local/LocalLow/Roaming root.
+        var relevantDirectoryIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var matchedDirectory in matchedDirectories)
+        {
+            var ancestor = matchedDirectory;
+            while (true)
+            {
+                relevantDirectoryIds.Add(ancestor.Id);
+
+                if (ancestor.ParentId is null ||
+                    !directoriesById.TryGetValue(ancestor.ParentId, out ancestor!))
+                {
+                    break;
+                }
+            }
+
+            var pendingDirectories = new Stack<AppDataDirectory>();
+            pendingDirectories.Push(matchedDirectory);
+
+            while (pendingDirectories.Count > 0)
+            {
+                var pendingDirectory = pendingDirectories.Pop();
+                relevantDirectoryIds.Add(pendingDirectory.Id);
+
+                if (!_appDataChildrenByParent.TryGetValue(
+                    pendingDirectory.Id, out var descendants))
+                {
+                    continue;
+                }
+
+                foreach (var descendant in descendants)
+                    pendingDirectories.Push(descendant);
+            }
+        }
 
         var applicationPosition = _positions[applicationIndex];
         var applicationAngle = Math.Atan2(applicationPosition.Y, applicationPosition.X);
 
-        // Reserve every Layer 2 label before placing AppData. Folding or opening
-        // folders never modifies the application positions or their identities.
-        var occupiedBounds = new List<AppDataNodeBounds>();
+        // Reserve all Layer 2 labels and the System label as fixed obstacles.
+        // AppData placement never changes saved application coordinates.
+        var occupiedBounds = new List<AppDataNodeBounds>
+        {
+            new(-140, -85, 140, 85)
+        };
+
         for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
         {
             var position = _positions[i];
@@ -797,11 +846,11 @@ public sealed partial class MainWindow : Window
                 applicationAngle,
                 rootDistance,
                 preferredLateral,
-                roots[i].Id,
+                roots[i],
                 occupiedBounds);
 
             _appDataPositions[roots[i].Id] = position;
-            occupiedBounds.Add(GetAppDataNodeBounds(position));
+            occupiedBounds.Add(GetAppDataNodeBounds(roots[i], position));
         }
 
         var visibleIds = new HashSet<string>(
@@ -814,19 +863,18 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var directoriesById = _appDataDirectories.ToDictionary(
-            directory => directory.Id,
-            StringComparer.OrdinalIgnoreCase);
-        if (!directoriesById.TryGetValue(_focusedAppDataDirectoryId, out var focusedDirectory))
+        if (!directoriesById.TryGetValue(
+            _focusedAppDataDirectoryId,
+            out var focusedDirectory) ||
+            !relevantDirectoryIds.Contains(focusedDirectory.Id))
         {
             _focusedAppDataDirectoryId = null;
             _visibleAppDataDirectories = roots;
             return;
         }
 
-        // Keep the full ancestry visible while expanding only the selected
-        // folder's next level. Sibling placement checks the real node bounds,
-        // not connector routes, and always advances in the outward direction.
+        // Keep the entire ancestry visible while expanding only the selected
+        // folder's next level. Each child is placed in a free forward-facing slot.
         var ancestry = new List<AppDataDirectory>();
         var current = focusedDirectory;
         while (true)
@@ -843,29 +891,33 @@ public sealed partial class MainWindow : Window
         foreach (var parent in ancestry)
         {
             if (!_appDataPositions.TryGetValue(parent.Id, out var parentPosition) ||
-                !_appDataChildrenByParent.TryGetValue(parent.Id, out var children))
+                !_appDataChildrenByParent.TryGetValue(parent.Id, out var allChildren))
             {
                 continue;
             }
 
+            var children = allChildren
+                .Where(child => relevantDirectoryIds.Contains(child.Id))
+                .ToArray();
+
             var outwardAngle = Math.Atan2(parentPosition.Y, parentPosition.X);
             var baseDistance = parent.IsScopeRoot ? 275.0 : 225.0;
 
-            for (var i = 0; i < children.Count; i++)
+            for (var i = 0; i < children.Length; i++)
             {
                 var child = children[i];
-                var fanOffset = GetOutwardFanOffset(child.Id, i, children.Count);
+                var fanOffset = GetOutwardFanOffset(child.Id, i, children.Length);
                 var preferredLateral = Math.Tan(fanOffset) * baseDistance;
                 var position = FindAppDataNodePosition(
                     parentPosition,
                     outwardAngle,
                     baseDistance + Math.Sqrt(i) * 12,
                     preferredLateral,
-                    child.Id,
+                    child,
                     occupiedBounds);
 
                 _appDataPositions[child.Id] = position;
-                occupiedBounds.Add(GetAppDataNodeBounds(position));
+                occupiedBounds.Add(GetAppDataNodeBounds(child, position));
                 visibleIds.Add(child.Id);
             }
         }
@@ -875,15 +927,21 @@ public sealed partial class MainWindow : Window
             .ToArray();
     }
 
-    private static AppDataNodeBounds GetAppDataNodeBounds(ScatterPosition position)
+    private static AppDataNodeBounds GetAppDataNodeBounds(
+        AppDataDirectory directory,
+        ScatterPosition position)
     {
-        // Includes the star plus the full 220px label host with conservative
-        // vertical padding for long folder names that wrap onto several lines.
+        // Folder names wrap inside a 206px label. Estimate extra vertical space
+        // for longer names instead of assuming every label is one line tall.
+        var wrappedLines = Math.Max(1, (int)Math.Ceiling(directory.Name.Length / 24.0));
+        var estimatedLabelHeight = 28 + wrappedLines * 13;
+        var bottomOffset = Math.Max(96, 10 + estimatedLabelHeight + 12);
+
         return new AppDataNodeBounds(
             position.X - AppDataNodeWidth / 2 - 8,
             position.Y - 16,
             position.X + AppDataNodeWidth / 2 + 8,
-            position.Y + 96);
+            position.Y + bottomOffset);
     }
 
     private static ScatterPosition FindAppDataNodePosition(
@@ -891,25 +949,25 @@ public sealed partial class MainWindow : Window
         double outwardAngle,
         double preferredForwardDistance,
         double preferredLateralDistance,
-        string nodeId,
+        AppDataDirectory directory,
         IReadOnlyList<AppDataNodeBounds> occupiedBounds)
     {
         var outwardX = Math.Cos(outwardAngle);
         var outwardY = Math.Sin(outwardAngle);
         var tangentX = -outwardY;
         var tangentY = outwardX;
-        var stableNudge = (GetStableAngle(nodeId) / (Math.PI * 2) - 0.5) * 18;
+        var stableNudge = (GetStableAngle(directory.Id) / (Math.PI * 2) - 0.5) * 18;
         int[] sideSlots = [0, -1, 1, -2, 2];
 
         bool IsAvailable(ScatterPosition candidate)
         {
-            var paddedBounds = GetAppDataNodeBounds(candidate).Inflate(12);
+            var paddedBounds = GetAppDataNodeBounds(directory, candidate).Inflate(12);
             return !occupiedBounds.Any(existing => paddedBounds.Intersects(existing));
         }
 
         // Five lateral slots form a compact row. Additional rows move farther
         // outward, so dense folders spread instead of piling onto one another.
-        // Every candidate has a positive forward projection from its parent.
+        // Every candidate is checked against already placed labels and fixed nodes.
         for (var attempt = 0; attempt < 500; attempt++)
         {
             var row = attempt / sideSlots.Length;
@@ -931,8 +989,10 @@ public sealed partial class MainWindow : Window
         while (true)
         {
             var candidate = new ScatterPosition(
-                parentPosition.X + outwardX * fallbackForward + tangentX * (preferredLateralDistance + stableNudge),
-                parentPosition.Y + outwardY * fallbackForward + tangentY * (preferredLateralDistance + stableNudge));
+                parentPosition.X + outwardX * fallbackForward +
+                    tangentX * (preferredLateralDistance + stableNudge),
+                parentPosition.Y + outwardY * fallbackForward +
+                    tangentY * (preferredLateralDistance + stableNudge));
 
             if (IsAvailable(candidate))
                 return candidate;
