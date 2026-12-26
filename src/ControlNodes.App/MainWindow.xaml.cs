@@ -435,28 +435,45 @@ public sealed partial class MainWindow : Window
 
         var centerX = _graphBaseSize / 2;
         var centerY = _graphBaseSize / 2;
+        var labelObstacles = new List<LabelObstacle>();
 
-        // A faint spoke only means "discovered on this system".
-        // There are no relationships drawn between application nodes.
-        foreach (var position in _positions)
-        {
-            GraphCanvas.Children.Add(new Line
-            {
-                X1 = centerX,
-                Y1 = centerY,
-                X2 = centerX + position.X,
-                Y2 = centerY + position.Y,
-                Stroke = new SolidColorBrush(Color.FromArgb(95, 105, 117, 132)),
-                StrokeThickness = 1
-            });
-        }
-
+        // Build labels first so their measured black-background bounds are known.
         for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
         {
-            DrawApplicationNode(
+            labelObstacles.Add(DrawApplicationNode(
                 _applications[i],
                 centerX + _positions[i].X,
-                centerY + _positions[i].Y);
+                centerY + _positions[i].Y));
+        }
+
+        // Draw each system-to-app spoke as a shortest clear route. If a straight
+        // spoke would pass behind a label background, route it around that label.
+        for (var i = 0; i < _positions.Count; i++)
+        {
+            var route = FindClearConnectorRoute(
+                new GraphPoint(centerX, centerY),
+                new GraphPoint(centerX + _positions[i].X, centerY + _positions[i].Y),
+                labelObstacles);
+
+            for (var pointIndex = 0; pointIndex < route.Count - 1; pointIndex++)
+            {
+                var start = route[pointIndex];
+                var end = route[pointIndex + 1];
+                var connector = new Line
+                {
+                    X1 = start.X,
+                    Y1 = start.Y,
+                    X2 = end.X,
+                    Y2 = end.Y,
+                    Stroke = new SolidColorBrush(Color.FromArgb(95, 105, 117, 132)),
+                    StrokeThickness = 1
+                };
+
+                // Keep connectors beneath node points and text while their paths
+                // stay outside the measured black label backgrounds.
+                Canvas.SetZIndex(connector, -1);
+                GraphCanvas.Children.Add(connector);
+            }
         }
 
         DrawSystemNode(centerX, centerY);
@@ -782,7 +799,7 @@ public sealed partial class MainWindow : Window
         GraphCanvas.Children.Add(node);
     }
 
-    private void DrawApplicationNode(InstalledApplication application, double centerX, double centerY)
+    private LabelObstacle DrawApplicationNode(InstalledApplication application, double centerX, double centerY)
     {
         double S(double value) => value;
 
@@ -868,13 +885,204 @@ public sealed partial class MainWindow : Window
         };
         label.Children.Add(labelBackground);
 
+        // Measure the actual content-sized background. The graph's connector
+        // routing uses these bounds rather than the wider invisible label host.
+        labelBackground.Measure(new Windows.Foundation.Size(
+            AppNodeWidth,
+            double.PositiveInfinity));
+        var labelSize = labelBackground.DesiredSize;
+        var labelTop = centerY + S(12);
+        var labelBounds = new LabelObstacle(
+            centerX - labelSize.Width / 2,
+            labelTop,
+            centerX + labelSize.Width / 2,
+            labelTop + labelSize.Height);
+
         ToolTipService.SetToolTip(
             labelBackground,
             application.ExecutablePath ??
                 "Installed program entry. Windows did not expose a direct executable launcher.");
         Canvas.SetLeft(label, centerX - S(AppNodeWidth / 2));
-        Canvas.SetTop(label, centerY + S(12));
+        Canvas.SetTop(label, labelTop);
         GraphCanvas.Children.Add(label);
+
+        return labelBounds;
+    }
+
+    private static List<GraphPoint> FindClearConnectorRoute(
+        GraphPoint start,
+        GraphPoint end,
+        IReadOnlyList<LabelObstacle> labelObstacles)
+    {
+        const double clearance = 9;
+        var route = new List<GraphPoint> { start, end };
+        var maxDetours = Math.Max(12, labelObstacles.Count * 6);
+
+        // Resolve one obstruction at a time. Rechecking the resulting segments
+        // also handles a detour that approaches another label background.
+        for (var detourCount = 0; detourCount < maxDetours; detourCount++)
+        {
+            var insertedDetour = false;
+
+            for (var segmentIndex = 0; segmentIndex < route.Count - 1 && !insertedDetour; segmentIndex++)
+            {
+                var segmentStart = route[segmentIndex];
+                var segmentEnd = route[segmentIndex + 1];
+
+                foreach (var labelBounds in labelObstacles)
+                {
+                    var obstacle = labelBounds.Inflate(clearance);
+                    if (!SegmentCrossesRectInterior(segmentStart, segmentEnd, obstacle))
+                        continue;
+
+                    if (!TryFindShortestDetour(
+                        segmentStart,
+                        segmentEnd,
+                        obstacle,
+                        out var firstWaypoint,
+                        out var secondWaypoint))
+                    {
+                        continue;
+                    }
+
+                    route.InsertRange(segmentIndex + 1, new[]
+                    {
+                        firstWaypoint,
+                        secondWaypoint
+                    });
+                    insertedDetour = true;
+                    break;
+                }
+            }
+
+            if (!insertedDetour)
+                break;
+        }
+
+        return route;
+    }
+
+    private static bool TryFindShortestDetour(
+        GraphPoint start,
+        GraphPoint end,
+        LabelObstacle obstacle,
+        out GraphPoint firstWaypoint,
+        out GraphPoint secondWaypoint)
+    {
+        var candidates = new[]
+        {
+            (First: new GraphPoint(obstacle.Left, obstacle.Top),
+             Second: new GraphPoint(obstacle.Right, obstacle.Top)),
+            (First: new GraphPoint(obstacle.Left, obstacle.Bottom),
+             Second: new GraphPoint(obstacle.Right, obstacle.Bottom)),
+            (First: new GraphPoint(obstacle.Left, obstacle.Top),
+             Second: new GraphPoint(obstacle.Left, obstacle.Bottom)),
+            (First: new GraphPoint(obstacle.Right, obstacle.Top),
+             Second: new GraphPoint(obstacle.Right, obstacle.Bottom))
+        };
+
+        var bestLength = double.PositiveInfinity;
+        firstWaypoint = default;
+        secondWaypoint = default;
+
+        foreach (var candidate in candidates)
+        {
+            // The chosen entry/exit legs must approach the rectangle from the
+            // outside. Travelling along its expanded edge is allowed.
+            if (SegmentCrossesRectInterior(start, candidate.First, obstacle) ||
+                SegmentCrossesRectInterior(candidate.First, candidate.Second, obstacle) ||
+                SegmentCrossesRectInterior(candidate.Second, end, obstacle))
+            {
+                continue;
+            }
+
+            var length =
+                Distance(start, candidate.First) +
+                Distance(candidate.First, candidate.Second) +
+                Distance(candidate.Second, end);
+
+            if (length >= bestLength)
+                continue;
+
+            bestLength = length;
+            firstWaypoint = candidate.First;
+            secondWaypoint = candidate.Second;
+        }
+
+        return !double.IsPositiveInfinity(bestLength);
+    }
+
+    private static bool SegmentCrossesRectInterior(
+        GraphPoint start,
+        GraphPoint end,
+        LabelObstacle rectangle)
+    {
+        var deltaX = end.X - start.X;
+        var deltaY = end.Y - start.Y;
+
+        if (!TryGetOpenAxisInterval(
+            start.X, deltaX, rectangle.Left, rectangle.Right,
+            out var xEntry, out var xExit))
+        {
+            return false;
+        }
+
+        if (!TryGetOpenAxisInterval(
+            start.Y, deltaY, rectangle.Top, rectangle.Bottom,
+            out var yEntry, out var yExit))
+        {
+            return false;
+        }
+
+        var entry = Math.Max(0, Math.Max(xEntry, yEntry));
+        var exit = Math.Min(1, Math.Min(xExit, yExit));
+
+        // A tangent touch at a corner or along an edge is not an obstruction.
+        return exit - entry > 0.000001;
+    }
+
+    private static bool TryGetOpenAxisInterval(
+        double origin,
+        double delta,
+        double minimum,
+        double maximum,
+        out double entry,
+        out double exit)
+    {
+        if (Math.Abs(delta) < 0.0000001)
+        {
+            entry = double.NegativeInfinity;
+            exit = double.PositiveInfinity;
+            return origin > minimum && origin < maximum;
+        }
+
+        var first = (minimum - origin) / delta;
+        var second = (maximum - origin) / delta;
+        entry = Math.Min(first, second);
+        exit = Math.Max(first, second);
+        return entry < exit;
+    }
+
+    private static double Distance(GraphPoint first, GraphPoint second)
+    {
+        var deltaX = first.X - second.X;
+        var deltaY = first.Y - second.Y;
+        return Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
+    }
+
+    private readonly record struct GraphPoint(double X, double Y);
+
+    private readonly record struct LabelObstacle(
+        double Left,
+        double Top,
+        double Right,
+        double Bottom)
+    {
+        public LabelObstacle Inflate(double amount) => new(
+            Left - amount,
+            Top - amount,
+            Right + amount,
+            Bottom + amount);
     }
 
     private static SolidColorBrush Brush(byte red, byte green, byte blue)
