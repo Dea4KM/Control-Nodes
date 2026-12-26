@@ -480,12 +480,13 @@
 
       function zoomAt(point,factor) {
         const anchor=screenToWorld(point,target);
-        const next=clamp(target.zoom*factor,MIN_ZOOM,MAX_ZOOM);
+        const previousZoom=target.zoom;
+        const next=clamp(previousZoom*factor,MIN_ZOOM,MAX_ZOOM);
         target.zoom=next;
         target.x=anchor.x-(point.x-width/2)/next;
         target.y=anchor.y-(point.y-height/2)/next;
         focusProbe=point;focusMode="pointer";
-        updateExpansion(next>=target.zoom);requestFrame();
+        updateExpansion(next>=previousZoom);requestFrame();
       }
 
       function pointerPosition(event) {
