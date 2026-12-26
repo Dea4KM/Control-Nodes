@@ -124,10 +124,14 @@ public sealed partial class MainWindow : Window
     private void LoadSavedLayout()
     {
         var snapshot = ApplicationLayoutStore.Load();
-        _layoutHistory = snapshot.Nodes;
+
+        // Older builds kept removed programs as historical records. Drop those
+        // now so only the current installed set occupies saved layout positions.
+        _layoutHistory = snapshot.Nodes
+            .Where(node => node.IsInstalled)
+            .ToList();
 
         var installedNodes = _layoutHistory
-            .Where(node => node.IsInstalled)
             .OrderBy(node => node.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
