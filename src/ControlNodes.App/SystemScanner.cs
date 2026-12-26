@@ -91,19 +91,20 @@ internal static class SystemScanner
                     if (string.IsNullOrWhiteSpace(displayName))
                         continue;
 
-                    // These flags are the Windows convention for hiding installer
-                    // internals and child components from Programs and Features.
-                    if (IsTrue(appKey.GetValue("SystemComponent")) ||
-                        IsTrue(appKey.GetValue("NoDisplay")) ||
-                        !string.IsNullOrWhiteSpace(Convert.ToString(appKey.GetValue("ParentKeyName"))))
-                    {
-                        continue;
-                    }
-
+                    // Match Programs and Features visibility rules:
+                    // hide non-zero SystemComponent entries, child entries, and
+                    // entries explicitly marked with a ReleaseType.
+                    // NoDisplay is deliberately NOT used here: it is not a reliable
+                    // general-purpose filter for the Control Panel program list.
+                    var systemComponent = appKey.GetValue("SystemComponent");
+                    var parentKeyName = Convert.ToString(appKey.GetValue("ParentKeyName"));
+                    var parentDisplayName = Convert.ToString(appKey.GetValue("ParentDisplayName"));
                     var releaseType = Convert.ToString(appKey.GetValue("ReleaseType"));
-                    if (!string.IsNullOrWhiteSpace(releaseType) &&
-                        (releaseType.Contains("update", StringComparison.OrdinalIgnoreCase) ||
-                         releaseType.Contains("hotfix", StringComparison.OrdinalIgnoreCase)))
+
+                    if (IsTrue(systemComponent) ||
+                        !string.IsNullOrWhiteSpace(parentKeyName) ||
+                        !string.IsNullOrWhiteSpace(parentDisplayName) ||
+                        !string.IsNullOrWhiteSpace(releaseType))
                     {
                         continue;
                     }
