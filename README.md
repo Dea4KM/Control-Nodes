@@ -1,22 +1,27 @@
-# Control Nodes — Interface Concepts (Round 02)
+# Control Nodes — Prototype Playground
 
-A standalone gallery of 30 alternative application-interface architectures for Control Nodes.
+An experimental workspace for exploring what Control Nodes could become. The repository currently contains independent browser prototypes; there is no production application in this branch yet.
 
-## Open the gallery
+## Concept Apps — Round 01
 
-[Open Round 02 — 30 Interface Concepts](prototypes/interface-concepts-round-2/index.html)
+Five interactive mini-apps exploring fundamentally different approaches:
 
-The gallery is a self-contained HTML prototype. To run it locally, open `index.html` in a modern browser.
+[**Open the Concept Apps launchpad**](prototypes/concept-apps/index.html)
 
-## What this round explores
+- **AETHER** — spatial, draggable system map
+- **MOSS** — organic ecosystem metaphor
+- **TRACE** — application and data relationship explorer
+- **CN/OS** — command-first environment
+- **PULSE** — system observatory and discovery radar
 
-These are deliberately different workspace structures, not just colour themes:
+All concept app details and data are fictional. These experiments do not scan or modify the user's computer.
 
-- Spatial maps, orbital layouts, isometric space, islands, and exploded layers
-- Explorer, path-browser, application-index, and compare workflows
-- Terminal-first and command-palette navigation
-- Layer bands, transit maps, swimlanes, dependency flows, and tree hierarchies
-- Relationship matrices, technical blueprints, and operations consoles
-- Minimal focus views, monochrome presentation, and freeform whiteboards
+## Interface Concepts — Round 02
 
-All names and nodes shown inside the previews are illustrative. The gallery does not scan Windows and is not connected to the Control Nodes application. Nothing in this prototype changes the production application.
+[Open the 30-concept interface gallery](prototypes/interface-concepts-round-2/index.html)
+
+The gallery explores alternative workspace layouts and interaction architectures.
+
+## Prototype policy
+
+Keep experiments isolated. Do not treat a concept as production design or merge it into a future application until it has been deliberately selected and tested.
