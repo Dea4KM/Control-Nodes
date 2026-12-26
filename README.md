@@ -10,7 +10,14 @@ A C# / WinUI 3 prototype that maps the local Windows environment as a constellat
 
 Layer 2 application nodes are rendered 25% larger than the original prototype. Their saved coordinates remain unchanged between scans.
 
-Layer 3 contains directory nodes, not individual file nodes. Each directory is connected to its actual parent directory. A directory is also connected directly to a Layer 2 application when its path contains a sufficiently strong name match to that app. Unmatched directories remain in their real folder hierarchy and are not assigned invented app relationships.
+Layer 3 contains directory nodes, not individual file nodes. The complete directory inventory is scanned, but folders are **progressively revealed** instead of all being drawn at once:
+
+1. Zoom into or pan near an installed app to reveal its Local, LocalLow, and Roaming entry points.
+2. Zoom into or pan near one of those areas to reveal its immediate child folders.
+3. Continue focusing on a folder to reveal the next level. Its parent path and sibling folders remain visible for context.
+4. Zoom back out to collapse the AppData branch.
+
+Only the focused app's branch is rendered. Folder-to-app links are shown when a visible folder has a strong name/path match to that focused app. Other folders remain connected through their real parent hierarchy; no relationship is fabricated.
 
 The AppData inventory has a 5,000-directory safety limit shared across the three areas. The limit is distributed across Local, LocalLow, and Roaming so one large tree cannot prevent the other areas from being scanned. Inaccessible directories and reparse points (junctions or symbolic links) are skipped.
 
@@ -31,7 +38,7 @@ Use the mouse wheel over the graph to zoom. The point under the cursor remains a
 - Layer 3 AppData nodes are discovered live and their positions are rebuilt for each scan; they are not added to the Layer 2 layout cache.
 - AppData file contents are not read or uploaded. The graph shows directory names and full paths locally in tooltips.
 
-The Layer 2 inventory is based on visible Programs and Features registry entries. Some Store apps, Windows components, or other software may not appear in that inventory.
+The Layer 2 inventory is based on distinct uninstall registry entries across the machine and current-user 32-bit and 64-bit views. Identical registrations exposed through both views are counted once; separate product codes and per-user / per-machine registrations are retained. The registry-backed count is not guaranteed to exactly match every Windows Programs and Features view. Some Store apps, Windows components, or other software may not appear in that inventory.
 
 ## Run
 
