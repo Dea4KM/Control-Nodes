@@ -42,6 +42,20 @@
                         FontWeight="SemiBold"
                         VerticalAlignment="Center" />
                     <Button
+                        x:Name="FoldAppDataButton"
+                        Content="FOLD APPDATA"
+                        Click="FoldAppDataButton_Click"
+                        Height="40"
+                        MinWidth="126"
+                        Padding="14,0"
+                        Background="#121821"
+                        Foreground="#A9C6D5"
+                        BorderBrush="#303A48"
+                        BorderThickness="1"
+                        FontSize="10"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center" />
+                    <Button
                         x:Name="ScanButton"
                         Content="↻   RESCAN"
                         Click="ScanButton_Click"
