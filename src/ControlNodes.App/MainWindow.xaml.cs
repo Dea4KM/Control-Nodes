@@ -436,38 +436,69 @@ public sealed partial class MainWindow : Window
         var centerX = _graphBaseSize / 2;
         var centerY = _graphBaseSize / 2;
 
-        // Measure the actual labels before choosing display positions. Stored
-        // positions remain the source of truth unless a connector is obstructed.
+        // Labels are measured at their saved positions. Their actual black
+        // backgrounds become obstacles for connector routing.
         var labelBackgrounds = _applications
             .Select(CreateApplicationLabel)
             .ToList();
-        var labelSizes = labelBackgrounds
-            .Select(label => label.DesiredSize)
+        var labelObstacles = labelBackgrounds
+            .Select((label, index) => new LabelObstacle(
+                centerX + _positions[index].X - label.DesiredSize.Width / 2,
+                centerY + _positions[index].Y + 12,
+                centerX + _positions[index].X + label.DesiredSize.Width / 2,
+                centerY + _positions[index].Y + 12 + label.DesiredSize.Height))
             .ToList();
-        var displayPositions = ResolveConnectorSafePositions(_positions, labelSizes);
 
-        // Connectors remain straight. If a label blocks one, the conflicting
-        // node gets a nearby display-only position; its saved position is untouched.
-        for (var i = 0; i < displayPositions.Count; i++)
+        var root = new GraphPoint(centerX, centerY);
+        var waypointMarkers = new List<GraphPoint>();
+
+        // Keep every stored node coordinate. Each connection gets its own
+        // organic route and may pass through subtle intermediate star points.
+        for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
         {
-            var connector = new Line
+            var endpoint = new GraphPoint(
+                centerX + _positions[i].X,
+                centerY + _positions[i].Y);
+
+            var obstacles = labelObstacles
+                .Where((_, obstacleIndex) => obstacleIndex != i)
+                .Select(obstacle => obstacle.Inflate(18))
+                .ToList();
+
+            var route = FindConstellationRoute(root, endpoint, obstacles, i);
+            var geometry = CreateConnectorGeometry(route, out var routeMarkers);
+            waypointMarkers.AddRange(routeMarkers);
+
+            var connector = new Path
             {
-                X1 = centerX,
-                Y1 = centerY,
-                X2 = centerX + displayPositions[i].X,
-                Y2 = centerY + displayPositions[i].Y,
-                Stroke = new SolidColorBrush(Color.FromArgb(95, 105, 117, 132)),
-                StrokeThickness = 1
+                Data = geometry,
+                Stroke = new SolidColorBrush(Color.FromArgb(100, 105, 117, 132)),
+                StrokeThickness = 1.15
             };
             GraphCanvas.Children.Add(connector);
         }
 
-        for (var i = 0; i < _applications.Count && i < displayPositions.Count; i++)
+        // Tiny intermediate points give the connections a constellation-like
+        // character without turning them into extra application nodes.
+        foreach (var marker in waypointMarkers)
+        {
+            var waypoint = new Ellipse
+            {
+                Width = 3.5,
+                Height = 3.5,
+                Fill = new SolidColorBrush(Color.FromArgb(150, 214, 183, 122))
+            };
+            Canvas.SetLeft(waypoint, marker.X - 1.75);
+            Canvas.SetTop(waypoint, marker.Y - 1.75);
+            GraphCanvas.Children.Add(waypoint);
+        }
+
+        for (var i = 0; i < _applications.Count && i < _positions.Count; i++)
         {
             DrawApplicationNode(
                 labelBackgrounds[i],
-                centerX + displayPositions[i].X,
-                centerY + displayPositions[i].Y);
+                centerX + _positions[i].X,
+                centerY + _positions[i].Y);
         }
 
         DrawSystemNode(centerX, centerY);
@@ -897,183 +928,398 @@ public sealed partial class MainWindow : Window
         GraphCanvas.Children.Add(label);
     }
 
-    private List<ScatterPosition> ResolveConnectorSafePositions(
-        IReadOnlyList<ScatterPosition> storedPositions,
-        IReadOnlyList<Windows.Foundation.Size> labelSizes)
+    private ConnectorRoute FindConstellationRoute(
+        GraphPoint start,
+        GraphPoint end,
+        IReadOnlyList<LabelObstacle> obstacles,
+        int routeIndex)
     {
-        var displayPositions = storedPositions.ToList();
-        if (displayPositions.Count < 2 || labelSizes.Count != displayPositions.Count)
-            return displayPositions;
+        if (TryCreateOrganicRoute(start, end, obstacles, routeIndex, out var organicRoute))
+            return new ConnectorRoute(organicRoute, true);
 
-        // Search only when an actual connector intersects a different node's label.
-        // Adjustments affect this draw only; _positions and _layoutHistory are never changed.
-        const double gridStep = 24;
-        const int searchSteps = 15;
-        const int maxPasses = 3;
+        if (TryFindGridRoute(start, end, obstacles, out var routedPoints))
+            return new ConnectorRoute(routedPoints, false);
 
-        var offsets = new List<(double X, double Y, double DistanceSquared)>();
-        for (var xStep = -searchSteps; xStep <= searchSteps; xStep++)
+        // Last-resort fallback only: preserve the connection and the saved node
+        // position even if a fully clear route cannot be found in the graph bounds.
+        return new ConnectorRoute(new[] { start, end }, false);
+    }
+
+    private static bool TryCreateOrganicRoute(
+        GraphPoint start,
+        GraphPoint end,
+        IReadOnlyList<LabelObstacle> obstacles,
+        int routeIndex,
+        out IReadOnlyList<GraphPoint> route)
+    {
+        var deltaX = end.X - start.X;
+        var deltaY = end.Y - start.Y;
+        var length = Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
+
+        if (length < 1)
         {
-            for (var yStep = -searchSteps; yStep <= searchSteps; yStep++)
+            route = Array.Empty<GraphPoint>();
+            return false;
+        }
+
+        // Alternate the subtle bend direction and vary its size so the graph
+        // reads like a loose star map, not a set of uniform radial spokes.
+        var normalX = -deltaY / length;
+        var normalY = deltaX / length;
+        var side = routeIndex % 2 == 0 ? 1.0 : -1.0;
+        var bendAmount = Math.Min(74, Math.Max(30, length * 0.075))
+            + (routeIndex % 3) * 8;
+
+        var control = new GraphPoint(
+            (start.X + end.X) / 2 + normalX * bendAmount * side,
+            (start.Y + end.Y) / 2 + normalY * bendAmount * side);
+
+        // Check the actual quadratic curve, not just its control point.
+        const int samples = 48;
+        for (var sample = 1; sample < samples; sample++)
+        {
+            var t = sample / (double)samples;
+            var point = QuadraticBezierPoint(start, control, end, t);
+
+            if (obstacles.Any(obstacle => obstacle.Contains(point)))
             {
-                if (xStep == 0 && yStep == 0)
-                    continue;
-
-                var offsetX = xStep * gridStep;
-                var offsetY = yStep * gridStep;
-                var distanceSquared = offsetX * offsetX + offsetY * offsetY;
-
-                offsets.Add((offsetX, offsetY, distanceSquared));
+                route = Array.Empty<GraphPoint>();
+                return false;
             }
         }
 
-        // Sorting offsets means the first equally good solution is always the
-        // nearest one to the saved location.
-        offsets.Sort((left, right) => left.DistanceSquared.CompareTo(right.DistanceSquared));
+        route = new[] { start, control, end };
+        return true;
+    }
 
-        for (var pass = 0; pass < maxPasses; pass++)
+    private bool TryFindGridRoute(
+        GraphPoint start,
+        GraphPoint end,
+        IReadOnlyList<LabelObstacle> obstacles,
+        out IReadOnlyList<GraphPoint> route)
+    {
+        const double cellSize = 24;
+        const double turnPenalty = 22;
+        const int anchorSearchRadius = 12;
+
+        var maxCellX = Math.Max(0, (int)Math.Ceiling(_graphBaseSize / cellSize) - 1);
+        var maxCellY = maxCellX;
+
+        GraphPoint CellCenter(int x, int y) => new(
+            x * cellSize + cellSize / 2,
+            y * cellSize + cellSize / 2);
+
+        bool IsCellOpen(int x, int y)
         {
-            var changedThisPass = false;
+            if (x < 0 || y < 0 || x > maxCellX || y > maxCellY)
+                return false;
 
-            for (var labelIndex = 0; labelIndex < displayPositions.Count; labelIndex++)
+            var point = CellCenter(x, y);
+            return !obstacles.Any(obstacle => obstacle.Contains(point));
+        }
+
+        bool IsClearSegment(GraphPoint first, GraphPoint second) =>
+            !obstacles.Any(obstacle => SegmentCrossesRectInterior(first, second, obstacle));
+
+        bool TryFindAnchor(GraphPoint target, out int anchorX, out int anchorY)
+        {
+            var baseX = (int)Math.Clamp(
+                Math.Round((target.X - cellSize / 2) / cellSize), 0, maxCellX);
+            var baseY = (int)Math.Clamp(
+                Math.Round((target.Y - cellSize / 2) / cellSize), 0, maxCellY);
+
+            for (var radius = 0; radius <= anchorSearchRadius; radius++)
             {
-                var currentLabelConflicts = CountLabelConnectorIntersections(
-                    labelIndex,
-                    displayPositions,
-                    labelSizes);
-
-                if (currentLabelConflicts == 0)
-                    continue;
-
-                var bestTotalConflicts = CountAllLabelConnectorIntersections(
-                    displayPositions,
-                    labelSizes);
-                var bestLabelConflicts = currentLabelConflicts;
-                var bestPosition = displayPositions[labelIndex];
-                var otherPositions = displayPositions
-                    .Where((_, index) => index != labelIndex)
-                    .ToList();
-
-                foreach (var offset in offsets)
+                for (var offsetY = -radius; offsetY <= radius; offsetY++)
                 {
-                    var candidate = new ScatterPosition(
-                        displayPositions[labelIndex].X + offset.X,
-                        displayPositions[labelIndex].Y + offset.Y);
-
-                    if (!IsPositionAvailable(candidate, otherPositions) ||
-                        !IsInsideGraphBounds(candidate, labelSizes[labelIndex]))
+                    for (var offsetX = -radius; offsetX <= radius; offsetX++)
                     {
-                        continue;
+                        if (Math.Max(Math.Abs(offsetX), Math.Abs(offsetY)) != radius)
+                            continue;
+
+                        var candidateX = baseX + offsetX;
+                        var candidateY = baseY + offsetY;
+                        if (!IsCellOpen(candidateX, candidateY))
+                            continue;
+
+                        if (!IsClearSegment(target, CellCenter(candidateX, candidateY)))
+                            continue;
+
+                        anchorX = candidateX;
+                        anchorY = candidateY;
+                        return true;
                     }
-
-                    var candidatePositions = displayPositions.ToList();
-                    candidatePositions[labelIndex] = candidate;
-
-                    var totalConflicts = CountAllLabelConnectorIntersections(
-                        candidatePositions,
-                        labelSizes);
-                    var labelConflicts = CountLabelConnectorIntersections(
-                        labelIndex,
-                        candidatePositions,
-                        labelSizes);
-
-                    // Prefer fewer collisions globally. If the total is tied,
-                    // prefer reducing collisions against this node's own label.
-                    if (totalConflicts < bestTotalConflicts ||
-                        (totalConflicts == bestTotalConflicts &&
-                         labelConflicts < bestLabelConflicts))
-                    {
-                        bestTotalConflicts = totalConflicts;
-                        bestLabelConflicts = labelConflicts;
-                        bestPosition = candidate;
-
-                        // Offsets are nearest-first, so zero conflicts is optimal.
-                        if (totalConflicts == 0)
-                            break;
-                    }
-                }
-
-                if (bestPosition != displayPositions[labelIndex])
-                {
-                    displayPositions[labelIndex] = bestPosition;
-                    changedThisPass = true;
                 }
             }
 
-            if (!changedThisPass ||
-                CountAllLabelConnectorIntersections(displayPositions, labelSizes) == 0)
+            anchorX = anchorY = 0;
+            return false;
+        }
+
+        if (!TryFindAnchor(start, out var startX, out var startY) ||
+            !TryFindAnchor(end, out var endX, out var endY))
+        {
+            route = Array.Empty<GraphPoint>();
+            return false;
+        }
+
+        var startState = new RouteState(startX, startY, -1);
+        var open = new PriorityQueue<RouteState, double>();
+        var costs = new Dictionary<RouteState, double>
+        {
+            [startState] = 0
+        };
+        var previous = new Dictionary<RouteState, RouteState>();
+
+        open.Enqueue(startState, GridHeuristic(startX, startY, endX, endY));
+        RouteState? goalState = null;
+
+        while (open.TryDequeue(out var current, out _))
+        {
+            if (current.X == endX && current.Y == endY)
             {
+                goalState = current;
                 break;
             }
-        }
 
-        return displayPositions;
-    }
-
-    private bool IsInsideGraphBounds(
-        ScatterPosition position,
-        Windows.Foundation.Size labelSize)
-    {
-        const double edgeMargin = 24;
-        var center = _graphBaseSize / 2;
-        var labelLeft = center + position.X - labelSize.Width / 2;
-        var labelTop = center + position.Y + 12;
-
-        return center + position.X - 12 >= edgeMargin &&
-               center + position.X + 12 <= _graphBaseSize - edgeMargin &&
-               labelLeft >= edgeMargin &&
-               labelLeft + labelSize.Width <= _graphBaseSize - edgeMargin &&
-               labelTop >= edgeMargin &&
-               labelTop + labelSize.Height <= _graphBaseSize - edgeMargin;
-    }
-
-    private int CountAllLabelConnectorIntersections(
-        IReadOnlyList<ScatterPosition> positions,
-        IReadOnlyList<Windows.Foundation.Size> labelSizes)
-    {
-        var conflicts = 0;
-        for (var labelIndex = 0; labelIndex < positions.Count; labelIndex++)
-        {
-            conflicts += CountLabelConnectorIntersections(labelIndex, positions, labelSizes);
-        }
-
-        return conflicts;
-    }
-
-    private int CountLabelConnectorIntersections(
-        int labelIndex,
-        IReadOnlyList<ScatterPosition> positions,
-        IReadOnlyList<Windows.Foundation.Size> labelSizes)
-    {
-        const double clearance = 8;
-        var center = _graphBaseSize / 2;
-        var labelPosition = positions[labelIndex];
-        var labelSize = labelSizes[labelIndex];
-        var labelTop = center + labelPosition.Y + 12;
-        var labelBounds = new LabelObstacle(
-            center + labelPosition.X - labelSize.Width / 2,
-            labelTop,
-            center + labelPosition.X + labelSize.Width / 2,
-            labelTop + labelSize.Height).Inflate(clearance);
-
-        var root = new GraphPoint(center, center);
-        var conflicts = 0;
-
-        for (var connectorIndex = 0; connectorIndex < positions.Count; connectorIndex++)
-        {
-            // A node's own connector terminates at its point above its own label.
-            if (connectorIndex == labelIndex)
+            if (!costs.TryGetValue(current, out var currentCost))
                 continue;
 
-            var endpoint = new GraphPoint(
-                center + positions[connectorIndex].X,
-                center + positions[connectorIndex].Y);
+            var currentPoint = CellCenter(current.X, current.Y);
 
-            if (SegmentCrossesRectInterior(root, endpoint, labelBounds))
-                conflicts++;
+            for (var direction = 0; direction < GridDirections.Length; direction++)
+            {
+                var move = GridDirections[direction];
+                var nextX = current.X + move.X;
+                var nextY = current.Y + move.Y;
+
+                if (!IsCellOpen(nextX, nextY))
+                    continue;
+
+                // Do not slip diagonally through the corner of two obstacles.
+                if (move.X != 0 && move.Y != 0 &&
+                    (!IsCellOpen(current.X + move.X, current.Y) ||
+                     !IsCellOpen(current.X, current.Y + move.Y)))
+                {
+                    continue;
+                }
+
+                var nextPoint = CellCenter(nextX, nextY);
+                if (!IsClearSegment(currentPoint, nextPoint))
+                    continue;
+
+                var moveLength = cellSize * (move.X != 0 && move.Y != 0
+                    ? Math.Sqrt(2)
+                    : 1);
+                var bendCost = current.Direction >= 0 && current.Direction != direction
+                    ? turnPenalty
+                    : 0;
+                var nextCost = currentCost + moveLength + bendCost;
+                var nextState = new RouteState(nextX, nextY, direction);
+
+                if (costs.TryGetValue(nextState, out var knownCost) &&
+                    nextCost >= knownCost)
+                {
+                    continue;
+                }
+
+                costs[nextState] = nextCost;
+                previous[nextState] = current;
+
+                var priority = nextCost + GridHeuristic(nextX, nextY, endX, endY);
+                open.Enqueue(nextState, priority);
+            }
         }
 
-        return conflicts;
+        if (goalState is null)
+        {
+            route = Array.Empty<GraphPoint>();
+            return false;
+        }
+
+        var states = new List<RouteState>();
+        var cursor = goalState.Value;
+        states.Add(cursor);
+
+        while (cursor != startState)
+        {
+            if (!previous.TryGetValue(cursor, out cursor))
+            {
+                route = Array.Empty<GraphPoint>();
+                return false;
+            }
+
+            states.Add(cursor);
+        }
+
+        states.Reverse();
+
+        var points = new List<GraphPoint> { start };
+        foreach (var state in states)
+        {
+            var point = CellCenter(state.X, state.Y);
+            if (Distance(points[^1], point) > 2)
+                points.Add(point);
+        }
+
+        if (Distance(points[^1], end) > 2)
+            points.Add(end);
+        else
+            points[^1] = end;
+
+        route = SimplifyRoute(points);
+        return route.Count >= 2;
+    }
+
+    private static double GridHeuristic(int x, int y, int goalX, int goalY)
+    {
+        var deltaX = Math.Abs(goalX - x);
+        var deltaY = Math.Abs(goalY - y);
+        var diagonal = Math.Min(deltaX, deltaY);
+        var straight = Math.Max(deltaX, deltaY) - diagonal;
+        return 24 * (diagonal * Math.Sqrt(2) + straight);
+    }
+
+    private static IReadOnlyList<GraphPoint> SimplifyRoute(IReadOnlyList<GraphPoint> points)
+    {
+        if (points.Count <= 2)
+            return points.ToList();
+
+        var simplified = new List<GraphPoint> { points[0] };
+
+        for (var i = 1; i < points.Count - 1; i++)
+        {
+            var previous = simplified[^1];
+            var current = points[i];
+            var next = points[i + 1];
+
+            var firstX = current.X - previous.X;
+            var firstY = current.Y - previous.Y;
+            var secondX = next.X - current.X;
+            var secondY = next.Y - current.Y;
+            var cross = firstX * secondY - firstY * secondX;
+            var dot = firstX * secondX + firstY * secondY;
+
+            if (Math.Abs(cross) > 0.001 || dot < 0)
+                simplified.Add(current);
+        }
+
+        simplified.Add(points[^1]);
+        return simplified;
+    }
+
+    private static PathGeometry CreateConnectorGeometry(
+        ConnectorRoute route,
+        out IReadOnlyList<GraphPoint> waypointMarkers)
+    {
+        var points = route.Points;
+        var markers = new List<GraphPoint>();
+        var geometry = new PathGeometry();
+
+        if (points.Count < 2)
+        {
+            waypointMarkers = markers;
+            return geometry;
+        }
+
+        var figure = new PathFigure
+        {
+            StartPoint = new Windows.Foundation.Point(points[0].X, points[0].Y),
+            IsClosed = false,
+            IsFilled = false
+        };
+
+        if (route.IsOrganicCurve && points.Count == 3)
+        {
+            figure.Segments.Add(new QuadraticBezierSegment
+            {
+                Point1 = new Windows.Foundation.Point(points[1].X, points[1].Y),
+                Point2 = new Windows.Foundation.Point(points[2].X, points[2].Y)
+            });
+
+            // Mark a point on the curve itself, not the invisible control point.
+            markers.Add(QuadraticBezierPoint(points[0], points[1], points[2], 0.5));
+        }
+        else
+        {
+            var currentPoint = points[0];
+            const double cornerRadius = 17;
+
+            for (var i = 1; i < points.Count - 1; i++)
+            {
+                var previous = points[i - 1];
+                var corner = points[i];
+                var next = points[i + 1];
+                var incomingLength = Distance(previous, corner);
+                var outgoingLength = Distance(corner, next);
+
+                if (incomingLength < 0.001 || outgoingLength < 0.001)
+                    continue;
+
+                var incomingTrim = Math.Min(cornerRadius, incomingLength * 0.42);
+                var outgoingTrim = Math.Min(cornerRadius, outgoingLength * 0.42);
+
+                var entry = new GraphPoint(
+                    corner.X + (previous.X - corner.X) / incomingLength * incomingTrim,
+                    corner.Y + (previous.Y - corner.Y) / incomingLength * incomingTrim);
+                var exit = new GraphPoint(
+                    corner.X + (next.X - corner.X) / outgoingLength * outgoingTrim,
+                    corner.Y + (next.Y - corner.Y) / outgoingLength * outgoingTrim);
+
+                if (Distance(currentPoint, entry) > 0.01)
+                {
+                    figure.Segments.Add(new LineSegment
+                    {
+                        Point = new Windows.Foundation.Point(entry.X, entry.Y)
+                    });
+                }
+
+                figure.Segments.Add(new QuadraticBezierSegment
+                {
+                    Point1 = new Windows.Foundation.Point(corner.X, corner.Y),
+                    Point2 = new Windows.Foundation.Point(exit.X, exit.Y)
+                });
+
+                markers.Add(QuadraticBezierPoint(entry, corner, exit, 0.5));
+                currentPoint = exit;
+            }
+
+            var end = points[^1];
+            if (Distance(currentPoint, end) > 0.01)
+            {
+                figure.Segments.Add(new LineSegment
+                {
+                    Point = new Windows.Foundation.Point(end.X, end.Y)
+                });
+            }
+        }
+
+        geometry.Figures.Add(figure);
+        waypointMarkers = markers;
+        return geometry;
+    }
+
+    private static GraphPoint QuadraticBezierPoint(
+        GraphPoint start,
+        GraphPoint control,
+        GraphPoint end,
+        double progress)
+    {
+        var inverse = 1 - progress;
+        return new GraphPoint(
+            inverse * inverse * start.X +
+                2 * inverse * progress * control.X +
+                progress * progress * end.X,
+            inverse * inverse * start.Y +
+                2 * inverse * progress * control.Y +
+                progress * progress * end.Y);
+    }
+
+    private static double Distance(GraphPoint first, GraphPoint second)
+    {
+        var deltaX = second.X - first.X;
+        var deltaY = second.Y - first.Y;
+        return Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
     }
 
     private static bool SegmentCrossesRectInterior(
@@ -1101,7 +1347,6 @@ public sealed partial class MainWindow : Window
         var entry = Math.Max(0, Math.Max(xEntry, yEntry));
         var exit = Math.Min(1, Math.Min(xExit, yExit));
 
-        // A tangent touch at a corner or along an edge is not an obstruction.
         return exit - entry > 0.000001;
     }
 
@@ -1127,6 +1372,12 @@ public sealed partial class MainWindow : Window
         return entry < exit;
     }
 
+    private readonly record struct RouteState(int X, int Y, int Direction);
+
+    private readonly record struct ConnectorRoute(
+        IReadOnlyList<GraphPoint> Points,
+        bool IsOrganicCurve);
+
     private readonly record struct GraphPoint(double X, double Y);
 
     private readonly record struct LabelObstacle(
@@ -1140,7 +1391,23 @@ public sealed partial class MainWindow : Window
             Top - amount,
             Right + amount,
             Bottom + amount);
+
+        public bool Contains(GraphPoint point) =>
+            point.X > Left && point.X < Right &&
+            point.Y > Top && point.Y < Bottom;
     }
+
+    private static readonly (int X, int Y)[] GridDirections =
+    {
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+        (0, -1),
+        (1, -1)
+    };
 
     private static SolidColorBrush Brush(byte red, byte green, byte blue)
     {
