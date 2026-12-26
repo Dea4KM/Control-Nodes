@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32;
 
 namespace ControlNodes;
@@ -13,7 +14,8 @@ internal sealed record InstalledApplication(
 
 internal sealed record ApplicationScanResult(
     IReadOnlyList<InstalledApplication> Applications,
-    int VisibleControlPanelEntries,
+    int UniqueUninstallEntries,
+    int DuplicateRegistryViewEntriesSkipped,
     IReadOnlyList<string> UnresolvedDisplayNames)
 {
     public int UnresolvedLaunchTargets => UnresolvedDisplayNames.Count;
@@ -38,8 +40,10 @@ internal static class SystemScanner
         // A missing executable is launch metadata, not a reason to discard the app.
         var applicationsByIdentity = new Dictionary<string, InstalledApplication>(
             StringComparer.OrdinalIgnoreCase);
+        var seenUninstallEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var startMenuTargets = BuildStartMenuTargetIndex();
         var unresolvedTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var duplicateRegistryViewEntriesSkipped = 0;
 
         foreach (var (hive, view) in RegistryLocations)
         {
@@ -48,7 +52,9 @@ internal static class SystemScanner
                 view,
                 startMenuTargets,
                 applicationsByIdentity,
-                unresolvedTargets);
+                seenUninstallEntries,
+                unresolvedTargets,
+                ref duplicateRegistryViewEntriesSkipped);
         }
 
         var applications = applicationsByIdentity.Values
@@ -59,6 +65,7 @@ internal static class SystemScanner
         return new ApplicationScanResult(
             applications,
             applications.Length,
+            duplicateRegistryViewEntriesSkipped,
             unresolvedTargets.Values
                 .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
                 .ToArray());
@@ -69,7 +76,9 @@ internal static class SystemScanner
         RegistryView view,
         IReadOnlyDictionary<string, string> startMenuTargets,
         IDictionary<string, InstalledApplication> results,
-        IDictionary<string, string> unresolvedTargets)
+        ISet<string> seenUninstallEntries,
+        IDictionary<string, string> unresolvedTargets,
+        ref int duplicateRegistryViewEntriesSkipped)
     {
         try
         {
@@ -111,7 +120,24 @@ internal static class SystemScanner
 
                     var publisher = Convert.ToString(appKey.GetValue("Publisher"))?.Trim();
                     var version = Convert.ToString(appKey.GetValue("DisplayVersion"))?.Trim();
+                    var uninstallString = Convert.ToString(appKey.GetValue("UninstallString"))?.Trim();
                     var registryIdentity = CreateRegistryIdentity(hive, view, subKeyName);
+
+                    // A shared uninstall registration can be visible through both
+                    // registry views. Count that record once, but preserve distinct
+                    // product codes and separate per-user / per-machine installs.
+                    var canonicalEntryKey = CreateCanonicalEntryKey(
+                        hive,
+                        subKeyName,
+                        displayName,
+                        publisher,
+                        version,
+                        uninstallString);
+                    if (!seenUninstallEntries.Add(canonicalEntryKey))
+                    {
+                        duplicateRegistryViewEntriesSkipped++;
+                        continue;
+                    }
 
                     var executablePath = ResolveDisplayIcon(
                         Convert.ToString(appKey.GetValue("DisplayIcon")));
@@ -151,9 +177,38 @@ internal static class SystemScanner
         RegistryView view,
         string subKeyName)
     {
-        // Registry subkey names (including MSI product codes) are stable across
-        // launches and distinguish separate entries with identical display names.
+        // Keep the selected registry view in the stable graph identity.
         return $"{hive}|{view}|{subKeyName}";
+    }
+
+    private static string CreateCanonicalEntryKey(
+        RegistryHive hive,
+        string subKeyName,
+        string displayName,
+        string? publisher,
+        string? version,
+        string? uninstallString)
+    {
+        // Do not deduplicate by display name alone: separate editions, versions,
+        // architectures, and installation contexts can legitimately share a name.
+        // The view is intentionally omitted so a shared record read from both
+        // 32-bit and 64-bit views is represented by one application node.
+        return string.Join(
+            "|",
+            hive,
+            NormalizeEntryPart(subKeyName),
+            NormalizeEntryPart(displayName),
+            NormalizeEntryPart(publisher ?? string.Empty),
+            NormalizeEntryPart(version ?? string.Empty),
+            NormalizeEntryPart(uninstallString ?? string.Empty));
+    }
+
+    private static string NormalizeEntryPart(string value)
+    {
+        return string.Concat(
+            value.Normalize(NormalizationForm.FormKC)
+                .Where(char.IsLetterOrDigit))
+            .ToUpperInvariant();
     }
 
     private static Dictionary<string, string> BuildStartMenuTargetIndex()
