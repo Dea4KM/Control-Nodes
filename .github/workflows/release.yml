@@ -1,0 +1,56 @@
+name: Build and release Windows app
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore ControlNodes.sln -p:Platform=x64
+
+      - name: Publish self-contained Windows x64 app
+        run: dotnet publish src/ControlNodes.App/ControlNodes.App.csproj --configuration Release --no-restore --runtime win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o publish
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish\* -DestinationPath Control-Nodes-win-x64.zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Control-Nodes-win-x64
+          path: Control-Nodes-win-x64.zip
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Control Nodes ${{ github.ref_name }}
+          generate_release_notes: true
+          files: Control-Nodes-win-x64.zip
+          body: |
+            ## Windows x64 test build
+
+            1. Download and extract **Control-Nodes-win-x64.zip**.
+            2. Run **ControlNodes.App.exe** from the extracted folder.
+            3. If Windows SmartScreen appears, verify that you downloaded this file from this repository before choosing whether to run it.
+
+            This is an early prototype. It scans installed application entries on the local Windows machine. Results will differ between computers.
