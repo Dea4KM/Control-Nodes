@@ -49,17 +49,20 @@ internal static class AppDataScanner
         };
 
         var directories = new List<AppDataDirectory>();
-        var pending = new Stack<(string Path, string ParentId, string RelativePath, int Depth)>();
         var wasTruncated = false;
         var inaccessibleDirectories = 0;
 
+        // Always expose all three AppData areas, even when one area contains
+        // enough folders to reach the scan safety limit.
+        var rootIds = scopes.ToDictionary(
+            scope => scope.Name,
+            scope => CreateId(scope.Name, string.Empty),
+            StringComparer.OrdinalIgnoreCase);
+
         foreach (var scope in scopes)
         {
-            var rootId = CreateId(scope.Name, string.Empty);
-            var exists = Directory.Exists(scope.Path);
-
             directories.Add(new AppDataDirectory(
-                rootId,
+                rootIds[scope.Name],
                 scope.Name,
                 scope.Name,
                 scope.Path,
@@ -67,22 +70,27 @@ internal static class AppDataScanner
                 null,
                 0,
                 true,
-                exists,
+                Directory.Exists(scope.Path),
                 Array.Empty<string>()));
+        }
 
-            if (!exists)
+        for (var scopeIndex = 0; scopeIndex < scopes.Length; scopeIndex++)
+        {
+            var scope = scopes[scopeIndex];
+            if (!Directory.Exists(scope.Path))
                 continue;
 
-            pending.Push((scope.Path, rootId, string.Empty, 0));
+            var pending = new Stack<(string Path, string ParentId, string RelativePath, int Depth)>();
+            pending.Push((scope.Path, rootIds[scope.Name], string.Empty, 0));
 
-            while (pending.Count > 0)
+            // Share the global limit fairly between the remaining scopes.
+            var remainingSlots = MaxDirectories - directories.Count;
+            var remainingScopes = scopes.Length - scopeIndex;
+            var scopeBudget = Math.Max(0, remainingSlots / remainingScopes);
+            var scannedInScope = 0;
+
+            while (pending.Count > 0 && scannedInScope < scopeBudget)
             {
-                if (directories.Count >= MaxDirectories)
-                {
-                    wasTruncated = true;
-                    break;
-                }
-
                 var current = pending.Pop();
                 string[] childDirectories;
 
@@ -110,11 +118,8 @@ internal static class AppDataScanner
 
                 foreach (var childPath in childDirectories)
                 {
-                    if (directories.Count >= MaxDirectories)
-                    {
-                        wasTruncated = true;
+                    if (scannedInScope >= scopeBudget)
                         break;
-                    }
 
                     try
                     {
@@ -158,6 +163,7 @@ internal static class AppDataScanner
                         true,
                         Array.Empty<string>()));
 
+                    scannedInScope++;
                     childrenToVisit.Add((childPath, id, relativePath, depth));
                 }
 
@@ -167,13 +173,10 @@ internal static class AppDataScanner
                     var child = childrenToVisit[i];
                     pending.Push((child.Path, child.Id, child.RelativePath, child.Depth));
                 }
-
-                if (wasTruncated)
-                    break;
             }
 
-            if (wasTruncated)
-                break;
+            if (pending.Count > 0)
+                wasTruncated = true;
         }
 
         return new AppDataScanResult(
