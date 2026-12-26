@@ -291,6 +291,15 @@ internal static class AppDataScanner
         if (executableName.Length >= 4)
             aliases.Add(executableName);
 
+        // qBittorrent stores one of its Local components under the historical
+        // BitTorrentHelper name. Treat that as a known product alias rather
+        // than relying on a loose fuzzy match for unrelated folder names.
+        if (normalizedName.Equals("QBITTORRENT", StringComparison.OrdinalIgnoreCase) ||
+            executableName.Equals("QBITTORRENT", StringComparison.OrdinalIgnoreCase))
+        {
+            aliases.Add("BITTORRENT");
+        }
+
         return aliases;
     }
 
