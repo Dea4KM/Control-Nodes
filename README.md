@@ -2,6 +2,10 @@
 
 An experimental workspace for exploring what Control Nodes could become. The repository currently contains independent browser prototypes; there is no production application in this branch yet.
 
+## Product vision
+
+Read [VISION.txt](VISION.txt) for the original Control Nodes concept, core layers, interaction principles, design preferences, engineering constraints, and restart milestone. Treat this as the project north star.
+
 ## Concept Apps — Round 01
 
 Five interactive mini-apps exploring fundamentally different approaches:
